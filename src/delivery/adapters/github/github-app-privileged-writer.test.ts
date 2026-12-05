@@ -9,8 +9,9 @@ import {
 import type { PushRequest } from "./trusted-push-broker.js";
 
 const REQUEST: PushRequest = {
+  repositoryId: 42,
   issue: 124,
-  ref: "refs/heads/air/124-security",
+  ref: "refs/heads/air/issue-124",
   expectedHead: "a".repeat(40),
   newHead: "b".repeat(40),
 };
@@ -82,7 +83,7 @@ test("expired credential prevents update", async () => {
 test("wrong issue branch prevents credential issuance", async () => {
   const { updater, writer } = setup();
   assert.equal(
-    await writer.push({ ...REQUEST, ref: "refs/heads/air/125-security" }),
+    await writer.push({ ...REQUEST, ref: "refs/heads/air/issue-125" }),
     false,
   );
   assert.equal(updater.calls, 0);
@@ -98,4 +99,10 @@ test("atomic update rejection is propagated", async () => {
 test("invalid repository ID is rejected at construction", () => {
   const { issuer, updater } = setup();
   assert.throws(() => new GitHubAppPrivilegedWriter(0, issuer, updater));
+});
+
+test("request repository mismatch prevents any update", async () => {
+  const { updater, writer } = setup();
+  assert.equal(await writer.push({ ...REQUEST, repositoryId: 43 }), false);
+  assert.equal(updater.calls, 0);
 });

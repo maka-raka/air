@@ -8,8 +8,9 @@ import { TrustedPushHttpHandler } from "./trusted-push-http-handler.js";
 const HEAD = "a".repeat(40);
 const NEXT = "b".repeat(40);
 const proposal = {
+  repositoryId: 42,
   issue: 12,
-  ref: "refs/heads/air/12-fix",
+  ref: "refs/heads/air/issue-12",
   expectedHead: HEAD,
   newHead: NEXT,
 };
@@ -66,4 +67,13 @@ test("delegates a valid proposal to broker which fails closed", async () => {
 test("rejects methods other than POST", async () => {
   const response = await fetch(endpoint);
   assert.equal(response.status, 405);
+});
+
+test("rejects missing or invalid repository identity", async () => {
+  const before = calls;
+  const { repositoryId: _repositoryId, ...missing } = proposal;
+  assert.equal(await send(missing), 400);
+  assert.equal(await send({ ...proposal, repositoryId: 0 }), 400);
+  assert.equal(await send({ ...proposal, repositoryId: "42" }), 400);
+  assert.equal(calls, before);
 });

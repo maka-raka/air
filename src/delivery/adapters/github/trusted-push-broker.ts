@@ -10,6 +10,7 @@ import {
  * Never accept evidence, changed paths or credentials from the agent.
  */
 export type PushRequest = Readonly<{
+  repositoryId: number;
   issue: number;
   ref: string;
   expectedHead: string;
@@ -51,7 +52,7 @@ export class TrustedPushBroker {
   ) {}
 
   async execute(request: PushRequest): Promise<BrokerDecision> {
-    const trusted = await this.evidence.resolve(request);
+    const trusted = await this.resolveEvidence(request);
     if (trusted === null) {
       return { allowed: false, reason: BrokerDecisionReason.MissingEvidence };
     }
@@ -66,5 +67,13 @@ export class TrustedPushBroker {
       return { allowed: false, reason: BrokerDecisionReason.PushRejected };
     }
     return { allowed: true };
+  }
+
+  private async resolveEvidence(request: PushRequest) {
+    try {
+      return await this.evidence.resolve(request);
+    } catch {
+      return null;
+    }
   }
 }

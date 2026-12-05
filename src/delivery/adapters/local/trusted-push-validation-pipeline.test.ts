@@ -14,8 +14,9 @@ import {
 
 const ExpectedHead = "a".repeat(40);
 const NewHead = "b".repeat(40);
-const Ref = "refs/heads/air/42-security";
+const Ref = "refs/heads/air/issue-42";
 const Proposal = {
+  repositoryId: 42,
   issue: 42,
   ref: Ref,
   expectedHead: ExpectedHead,
@@ -24,6 +25,7 @@ const Proposal = {
 };
 const Evidence = {
   authorized: true,
+  repositoryId: 42,
   issue: 42,
   ref: Ref,
   currentHead: ExpectedHead,

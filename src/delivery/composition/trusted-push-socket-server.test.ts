@@ -58,8 +58,9 @@ test("invalid requests cannot invoke the broker", async () => {
 
 test("broker fails closed on a valid but unapproved request", async () => {
   const body = JSON.stringify({
+    repositoryId: 42,
     issue: 12,
-    ref: "refs/heads/air/12-fix",
+    ref: "refs/heads/air/issue-12",
     expectedHead: "a".repeat(40),
     newHead: "b".repeat(40),
   });
