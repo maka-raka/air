@@ -13,9 +13,9 @@ const Status = {
   InternalError: 500,
 } as const;
 const MAX_BODY_BYTES = 2048;
-const REQUEST_FIELDS = "expectedHead,issue,newHead,ref";
+const REQUEST_FIELDS = "expectedHead,issue,newHead,ref,repositoryId";
 const SHA = /^[a-f0-9]{40}$/;
-const BRANCH = /^refs\/heads\/air\/([1-9][0-9]*)-[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const BRANCH = /^refs\/heads\/air\/issue-([1-9][0-9]*)$/;
 
 function parsePushRequest(value: unknown): PushRequest | null {
   if (value === null || typeof value !== "object") return null;
@@ -24,7 +24,10 @@ function parsePushRequest(value: unknown): PushRequest | null {
   if (Object.keys(fields).sort().join(",") !== REQUEST_FIELDS) {
     return null;
   }
-  const { issue, ref, expectedHead, newHead } = fields;
+  const { repositoryId, issue, ref, expectedHead, newHead } = fields;
+  if (typeof repositoryId !== "number" || !Number.isSafeInteger(repositoryId))
+    return null;
+  if (repositoryId <= 0) return null;
   if (!Number.isSafeInteger(issue) || typeof issue !== "number") {
     return null;
   }
@@ -36,7 +39,7 @@ function parsePushRequest(value: unknown): PushRequest | null {
   if (!match || Number(match[1]) !== issue) return null;
   if (!SHA.test(expectedHead) || !SHA.test(newHead)) return null;
   if (expectedHead === newHead) return null;
-  return { issue, ref, expectedHead, newHead };
+  return { repositoryId, issue, ref, expectedHead, newHead };
 }
 
 function reply(response: ServerResponse, status: number): void {

@@ -2,6 +2,7 @@
  * The agent supplies a proposal, never a write credential or authorization.
  */
 export const PushDecisionReason = {
+  InvalidRepository: "invalid-repository",
   InvalidIssue: "invalid-issue",
   InvalidRef: "invalid-ref",
   InvalidSha: "invalid-sha",
@@ -14,6 +15,7 @@ export type PushDecisionReason =
   (typeof PushDecisionReason)[keyof typeof PushDecisionReason];
 
 export type PushProposal = Readonly<{
+  repositoryId: number;
   issue: number;
   ref: string;
   expectedHead: string;
@@ -23,6 +25,7 @@ export type PushProposal = Readonly<{
 
 export type PushEvidence = Readonly<{
   authorized: boolean;
+  repositoryId: number;
   issue: number;
   ref: string;
   currentHead: string;
@@ -34,12 +37,18 @@ export type PushDecision =
   | Readonly<{ allowed: false; reason: PushDecisionReason }>;
 
 const SHA = /^[a-f0-9]{40}$/;
-const BRANCH = /^refs\/heads\/air\/([1-9][0-9]*)-[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const BRANCH = /^refs\/heads\/air\/issue-([1-9][0-9]*)$/;
 const PATH_SEGMENT = { Current: ".", Parent: ".." } as const;
 const PROTECTED = new Set([".gitmodules", "CODEOWNERS", ".github/CODEOWNERS"]);
 
 export class PushAuthorizationPolicy {
   authorize(proposal: PushProposal, evidence: PushEvidence): PushDecision {
+    if (
+      !Number.isSafeInteger(proposal.repositoryId) ||
+      proposal.repositoryId <= 0
+    ) {
+      return { allowed: false, reason: PushDecisionReason.InvalidRepository };
+    }
     if (!Number.isSafeInteger(proposal.issue) || proposal.issue <= 0) {
       return { allowed: false, reason: PushDecisionReason.InvalidIssue };
     }
@@ -70,6 +79,7 @@ export class PushAuthorizationPolicy {
     evidence: PushEvidence,
   ): boolean {
     if (!evidence.authorized) return false;
+    if (evidence.repositoryId !== proposal.repositoryId) return false;
     if (evidence.issue !== proposal.issue) return false;
     if (evidence.ref !== proposal.ref) return false;
     return evidence.approvedCommit === proposal.newHead;

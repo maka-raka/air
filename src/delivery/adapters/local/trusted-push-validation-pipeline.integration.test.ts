@@ -12,7 +12,7 @@ import {
 } from "./trusted-push-validation-pipeline.js";
 
 const execute = promisify(execFile);
-const Ref = "refs/heads/air/42-security";
+const Ref = "refs/heads/air/issue-42";
 const Issue = 42;
 
 class GitFixture {
@@ -97,6 +97,7 @@ class GitFixture {
 
 function proposal(expectedHead: string, newHead: string) {
   return {
+    repositoryId: 42,
     issue: Issue,
     ref: Ref,
     expectedHead,
@@ -108,6 +109,7 @@ function proposal(expectedHead: string, newHead: string) {
 function evidence(expectedHead: string, newHead: string) {
   return {
     authorized: true,
+    repositoryId: 42,
     issue: Issue,
     ref: Ref,
     currentHead: expectedHead,

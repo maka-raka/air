@@ -50,6 +50,7 @@ export class TrustedBrokerRuntime {
     const evidence = new GitHubTrustedPushEvidenceProvider(
       github,
       options.approvals,
+      options.repositoryId,
     );
     const updater = new GitHubGraphqlAtomicRefUpdater({
       owner: options.owner,

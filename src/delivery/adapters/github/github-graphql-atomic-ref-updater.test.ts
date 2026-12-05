@@ -5,8 +5,9 @@ import type { HttpRequest } from "./github-rest-client.js";
 
 const OLD = "a".repeat(40);
 const NEW = "b".repeat(40);
-const REF = "refs/heads/air/42-security";
+const REF = "refs/heads/air/issue-42";
 const proposal = {
+  repositoryId: 77,
   issue: 42,
   ref: REF,
   expectedHead: OLD,
@@ -39,7 +40,7 @@ function lookup(id = 77, oid = OLD) {
         databaseId: id,
         ref: {
           id: "REF_node_id",
-          name: "air/42-security",
+          name: "air/issue-42",
           prefix: "refs/heads/",
           target: { oid },
         },
@@ -103,4 +104,17 @@ test("rejects unexpected mutation result", async () => {
     { data: { updateRef: { ref: { target: { oid: OLD } } } } },
   ]);
   assert.equal(await updater.compareAndSwap(proposal, "token", 77), false);
+});
+
+test("request repository mismatch prevents any lookup", async () => {
+  const { updater, calls } = setup([]);
+  assert.equal(
+    await updater.compareAndSwap(
+      { ...proposal, repositoryId: 78 },
+      "token",
+      77,
+    ),
+    false,
+  );
+  assert.equal(calls.length, 0);
 });

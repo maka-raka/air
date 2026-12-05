@@ -6,7 +6,7 @@ import type { PushRequest } from "./trusted-push-broker.js";
 const Http = { Post: "POST" } as const;
 const SHA = /^[a-f0-9]{40}$/;
 const HEADS_PREFIX = "refs/heads/";
-const BRANCH = /^refs\/heads\/air\/([1-9][0-9]*)-[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const BRANCH = /^refs\/heads\/air\/issue-([1-9][0-9]*)$/;
 
 const REF_QUERY = `
   query TrustedPushRef($owner: String!, $name: String!, $ref: String!) {
@@ -62,6 +62,9 @@ export class GitHubGraphqlAtomicRefUpdater implements AtomicRefUpdater {
     token: string,
     repositoryId: number,
   ): Promise<boolean> {
+    if (request.repositoryId !== repositoryId) return false;
+    if (!Number.isSafeInteger(request.issue) || request.issue <= 0)
+      return false;
     const branch = BRANCH.exec(request.ref);
     if (!branch || Number(branch[1]) !== request.issue) return false;
     if (!SHA.test(request.expectedHead) || !SHA.test(request.newHead)) {

@@ -16,7 +16,7 @@ Demo mode (ADR-0014) is not the answer. It is meant for a throwaway repository, 
 | ---------------------------------------------------------------- | ----------------------- | --------------------------------------------------------------------------------------------- |
 | Default-branch rules                                             | required                | not checked; `air doctor` warns that the branch is unprotected                                |
 | Checks behind the review gate                                    | CI                      | `air-check` runs the project's check locally; the operator sets the `air/check` commit status |
-| Agent's access to code                                           | write                   | read only; `air push` (operator) pushes `air/<issue>-…` branches only _(planned)_             |
+| Agent's access to code                                           | write                   | read only; `air push` (operator) pushes `air/issue-<issue>` branches only _(planned)_             |
 | Changes that bypass AIR                                          | blocked by the platform | detected: the operator moves them off the default branch and opens an issue _(planned)_       |
 | Releases and deploys                                             | from the default branch | only commits with a signed gate record _(planned)_                                            |
 | Separate agent, operator and approver; signed records; audit log | kept                    | kept                                                                                          |
@@ -50,6 +50,22 @@ A separate command that uses the operator's token (`AIR_GITHUB_TOKEN`, checked a
 Ignoring the agent's statuses (#94) is not enough in `lite`. There, Claude Code may run with the owner's own `gh` credentials, and a status set with them is not the agent's. So in `lite` the review gate **requires** `air/check`, and counts it only from the operator (by immutable ID): an `air/check` from anyone else is ignored, and without the operator's `success` on the head commit the gate stays closed. Both the poller and `air gate` read `AIR_MODE` for this. Any other status or check run on the commit must pass too, so in `lite` disable workflows that can't run: a run that fails to start (for example on a billing block) keeps the gate closed. The operator's token needs **Commit statuses: read and write**.
 
 The agent must never run `air-check`. The command uses a token the agent doesn't hold, but on one machine it can reach the same `.env.air`, so the installed skill forbids it. Step 2 adds a Claude Code deny rule.
+
+### Trusted push evidence (foundation, not active in agent runtime)
+
+The broker accepts the existing Docker branch convention only:
+`refs/heads/air/issue-<issue>`. The request's numerical repository ID is
+not authority; it must match the broker's configured immutable repository
+ID, the independently obtained approval, the repository returned by GitHub,
+and the privileged writer's repository scope. Approval binds the issue, exact
+ref, previous head and approved new commit. The read adapter checks repository
+identity before and after reading the remote ref and comparison; the writer
+still must enforce the same identity at publication.
+
+Missing or mismatched evidence denies the request. The approval port remains
+trusted-only; this does not implement the authenticated approval store, import
+a local bundle into the publishing path, or remove the agent's legacy write
+credential. Do not enable privileged publication or close #124 on this basis.
 
 ### Planned steps (separate changes)
 
