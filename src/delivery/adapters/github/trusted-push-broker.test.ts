@@ -12,8 +12,9 @@ import { PushDecisionReason } from "./push-authorization-policy.js";
 const OLD = "a".repeat(40);
 const NEW = "b".repeat(40);
 const REQUEST: PushRequest = {
+  repositoryId: 42,
   issue: 124,
-  ref: "refs/heads/air/124-security",
+  ref: "refs/heads/air/issue-124",
   expectedHead: OLD,
   newHead: NEW,
 };
@@ -30,6 +31,7 @@ class Evidence implements TrustedPushEvidencePort {
     return {
       evidence: {
         authorized: this.authorized,
+        repositoryId: 42,
         issue: request.issue,
         ref: request.ref,
         currentHead: this.currentHead,
@@ -128,4 +130,43 @@ test("writer rejection never reports success", async () => {
     reason: BrokerDecisionReason.PushRejected,
   });
   assert.equal(writer.calls, 1);
+});
+
+test("evidence transport failure never reaches the writer", async () => {
+  const evidence: TrustedPushEvidencePort = {
+    async resolve() {
+      throw new Error("unavailable");
+    },
+  };
+  const writer = new Writer();
+  assert.deepEqual(
+    await new TrustedPushBroker(evidence, writer).execute(REQUEST),
+    {
+      allowed: false,
+      reason: BrokerDecisionReason.MissingEvidence,
+    },
+  );
+  assert.equal(writer.calls, 0);
+});
+
+test("evidence from another repository never reaches the writer", async () => {
+  const evidence: TrustedPushEvidencePort = {
+    async resolve(request) {
+      const resolved = await new Evidence().resolve(request);
+      if (resolved === null) return null;
+      return {
+        ...resolved,
+        evidence: { ...resolved.evidence, repositoryId: 43 },
+      };
+    },
+  };
+  const writer = new Writer();
+  assert.deepEqual(
+    await new TrustedPushBroker(evidence, writer).execute(REQUEST),
+    {
+      allowed: false,
+      reason: PushDecisionReason.Unauthorized,
+    },
+  );
+  assert.equal(writer.calls, 0);
 });

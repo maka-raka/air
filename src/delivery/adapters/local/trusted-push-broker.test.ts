@@ -14,14 +14,16 @@ import {
 const Head = "a".repeat(40);
 const Next = "b".repeat(40);
 const Proposal: PushProposal = {
+  repositoryId: 42,
   issue: 42,
-  ref: "refs/heads/air/42-security",
+  ref: "refs/heads/air/issue-42",
   expectedHead: Head,
   newHead: Next,
   changedPaths: [],
 };
 const Evidence: PushEvidence = {
   authorized: true,
+  repositoryId: 42,
   issue: 42,
   ref: Proposal.ref,
   currentHead: Head,

@@ -25,7 +25,7 @@ export interface AtomicRefUpdater {
 }
 
 const SHA = /^[a-f0-9]{40}$/;
-const BRANCH = /^refs\/heads\/air\/([1-9][0-9]*)-[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const BRANCH = /^refs\/heads\/air\/issue-([1-9][0-9]*)$/;
 const MIN_TOKEN_VALIDITY_MS = 30_000;
 
 /**
@@ -45,6 +45,9 @@ export class GitHubAppPrivilegedWriter implements PrivilegedPushPort {
   }
 
   async push(request: PushRequest): Promise<boolean> {
+    if (request.repositoryId !== this.repositoryId) return false;
+    if (!Number.isSafeInteger(request.issue) || request.issue <= 0)
+      return false;
     const match = BRANCH.exec(request.ref);
     if (!match || Number(match[1]) !== request.issue) return false;
     if (!SHA.test(request.expectedHead) || !SHA.test(request.newHead)) {
