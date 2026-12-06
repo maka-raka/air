@@ -67,6 +67,22 @@ trusted-only; this does not implement the authenticated approval store, import
 a local bundle into the publishing path, or remove the agent's legacy write
 credential. Do not enable privileged publication or close #124 on this basis.
 
+### Quarantine publication proof (not enabled in agent runtime)
+
+A trusted-only publication port receives the same immutable proposal after
+independent evidence and quarantine validation. The local Git publisher is
+configured with the target repository ID and an operator-owned absolute
+bare repository path. It repeats the ancestry check and pushes the exact
+approved SHA to the canonical issue branch using an explicit old-SHA lease.
+A stale lease, missing branch, non-fast-forward or no-op is rejected. No
+network credentials or GitHub access are enabled by this local adapter.
+
+The source quarantine and target must be isolated from the agent, with trusted
+configuration. A transport error may leave an ambiguous outcome; do not retry
+blindly, verify the ref independently. The live GitHub transport, authenticated
+approval store, history-wide protected-path review and credential isolation
+are still required before enabling publication in the runtime or closing #124.
+
 ### Planned steps (separate changes)
 
 1. Run `air-check` from the operator's poller when a delivery's pull request has a new head, so nobody has to start it.

@@ -95,3 +95,69 @@ test("broker delegates trusted evidence to validation", async () => {
   );
   assert.deepEqual(await broker.evaluate(Request), { allowed: true });
 });
+
+test("publish fails closed unless a privileged publisher is supplied", async () => {
+  const broker = new TrustedPushBroker(
+    new EvidenceStub(Evidence),
+    new ValidationStub(),
+  );
+  assert.deepEqual(await broker.publish(Request), {
+    allowed: false,
+    reason: BrokerFailure.PublicationFailed,
+  });
+});
+
+test("unavailable authorization never calls the publisher", async () => {
+  let called = false;
+  const broker = new TrustedPushBroker(
+    new EvidenceStub(null),
+    new ValidationStub(),
+    {
+      async publish() {
+        called = true;
+        return true;
+      },
+    },
+  );
+  assert.deepEqual(await broker.publish(Request), {
+    allowed: false,
+    reason: BrokerFailure.EvidenceUnavailable,
+  });
+  assert.equal(called, false);
+});
+
+test("publisher transport failure is not reported as success", async () => {
+  const broker = new TrustedPushBroker(
+    new EvidenceStub(Evidence),
+    new ValidationStub(),
+    {
+      async publish() {
+        throw new Error("transport lost");
+      },
+    },
+  );
+  assert.deepEqual(await broker.publish(Request), {
+    allowed: false,
+    reason: BrokerFailure.PublicationFailed,
+  });
+});
+
+test("publication uses the immutable proposal captured before validation", async () => {
+  const input = { ...Request, proposal: { ...Proposal } };
+  const evidence = new (class extends TrustedPushEvidenceProvider {
+    override async load() {
+      input.proposal.newHead = "c".repeat(40);
+      input.quarantineRepository = "/other";
+      return Evidence;
+    }
+  })();
+  const broker = new TrustedPushBroker(evidence, new ValidationStub(), {
+    async publish(quarantine, proposal) {
+      assert.equal(quarantine, Request.quarantineRepository);
+      assert.equal(proposal.newHead, Proposal.newHead);
+      assert.deepEqual(proposal.changedPaths, []);
+      return true;
+    },
+  });
+  assert.deepEqual(await broker.publish(input), { allowed: true });
+});

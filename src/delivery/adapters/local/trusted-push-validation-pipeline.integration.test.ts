@@ -5,6 +5,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
+import { QuarantinedGitPublisher } from "./quarantined-git-publisher.js";
+import {
+  BrokerFailure,
+  TrustedPushBroker,
+  TrustedPushEvidenceProvider,
+} from "./trusted-push-broker.js";
+import type { PushEvidence } from "../github/push-authorization-policy.js";
 import { PushDecisionReason } from "../github/push-authorization-policy.js";
 import {
   TrustedPushValidationPipeline,
@@ -21,6 +28,7 @@ class GitFixture {
     readonly source: string,
     readonly quarantine: string,
     readonly bundle: string,
+    readonly remote: string,
   ) {}
 
   static async create(): Promise<GitFixture> {
@@ -30,9 +38,11 @@ class GitFixture {
       join(root, "source"),
       join(root, "quarantine.git"),
       join(root, "proposal.bundle"),
+      join(root, "remote.git"),
     );
     await fixture.git(["init", fixture.source]);
     await fixture.git(["init", "--bare", fixture.quarantine]);
+    await fixture.git(["init", "--bare", fixture.remote]);
     await fixture.git([
       "-C",
       fixture.source,
@@ -88,6 +98,14 @@ class GitFixture {
       this.bundle,
       "--all",
     ]);
+  }
+
+  async setRemoteHead(head: string): Promise<void> {
+    await this.git(["-C", this.source, "push", this.remote, `${head}:${Ref}`]);
+  }
+
+  async remoteHead(): Promise<string> {
+    return this.git(["--git-dir", this.remote, "rev-parse", Ref]);
   }
 
   async dispose(): Promise<void> {
@@ -201,6 +219,188 @@ test("real Git bundle rejects an unadvertised proposed commit", async () => {
       allowed: false,
       reason: ValidationFailure.Import,
     });
+  } finally {
+    await fixture.dispose();
+  }
+});
+
+class IntegrationEvidence extends TrustedPushEvidenceProvider {
+  constructor(private readonly value: PushEvidence) {
+    super();
+  }
+  override async load() {
+    return this.value;
+  }
+}
+
+test("broker publishes only the validated commit from quarantine into a separate bare remote", async () => {
+  const fixture = await GitFixture.create();
+  try {
+    const base = await fixture.commit("README.md", "base");
+    await fixture.setRemoteHead(base);
+    await fixture.seed(base);
+    const head = await fixture.commit("src/safe.ts", "safe");
+    await fixture.pack();
+    const broker = new TrustedPushBroker(
+      new IntegrationEvidence(evidence(base, head)),
+      new TrustedPushValidationPipeline(),
+      new QuarantinedGitPublisher(42, fixture.remote),
+    );
+    assert.deepEqual(
+      await broker.publish({
+        bundlePath: fixture.bundle,
+        quarantineRepository: fixture.quarantine,
+        proposal: proposal(base, head),
+      }),
+      { allowed: true },
+    );
+    assert.equal(await fixture.remoteHead(), head);
+  } finally {
+    await fixture.dispose();
+  }
+});
+
+test("exact lease refuses an intervening fast-forward even when proposed commit descends from it", async () => {
+  const fixture = await GitFixture.create();
+  try {
+    const base = await fixture.commit("README.md", "base");
+    await fixture.setRemoteHead(base);
+    await fixture.seed(base);
+    const intermediate = await fixture.commit("src/first.ts", "another writer");
+    const head = await fixture.commit("src/second.ts", "safe");
+    await fixture.pack();
+    const publisher = new QuarantinedGitPublisher(42, fixture.remote);
+    const broker = new TrustedPushBroker(
+      new IntegrationEvidence(evidence(base, head)),
+      new TrustedPushValidationPipeline(),
+      {
+        async publish(quarantine, validated) {
+          // Simulate a concurrent writer after validation but before publication.
+          await fixture.setRemoteHead(intermediate);
+          return publisher.publish(quarantine, validated);
+        },
+      },
+    );
+    assert.deepEqual(
+      await broker.publish({
+        bundlePath: fixture.bundle,
+        quarantineRepository: fixture.quarantine,
+        proposal: proposal(base, head),
+      }),
+      { allowed: false, reason: BrokerFailure.PublicationFailed },
+    );
+    assert.equal(await fixture.remoteHead(), intermediate);
+  } finally {
+    await fixture.dispose();
+  }
+});
+
+test("publisher refuses a stale replay when the remote already contains the proposed commit", async () => {
+  const fixture = await GitFixture.create();
+  try {
+    const base = await fixture.commit("README.md", "base");
+    const head = await fixture.commit("src/safe.ts", "safe");
+    await fixture.seed(head);
+    await fixture.setRemoteHead(head);
+    const publisher = new QuarantinedGitPublisher(42, fixture.remote);
+    assert.equal(
+      await publisher.publish(fixture.quarantine, proposal(base, head)),
+      false,
+    );
+    assert.equal(await fixture.remoteHead(), head);
+  } finally {
+    await fixture.dispose();
+  }
+});
+
+test("publisher refuses a non-fast-forward even with matching lease and local objects", async () => {
+  const fixture = await GitFixture.create();
+  try {
+    const base = await fixture.commit("README.md", "base");
+    const head = await fixture.commit("src/safe.ts", "safe");
+    await fixture.seed(head);
+    await fixture.setRemoteHead(head);
+    const publisher = new QuarantinedGitPublisher(42, fixture.remote);
+    assert.equal(
+      await publisher.publish(fixture.quarantine, proposal(head, base)),
+      false,
+    );
+    assert.equal(await fixture.remoteHead(), head);
+  } finally {
+    await fixture.dispose();
+  }
+});
+
+test("publisher refuses mismatched repository identity and ref", async () => {
+  const fixture = await GitFixture.create();
+  try {
+    const base = await fixture.commit("README.md", "base");
+    const head = await fixture.commit("src/safe.ts", "safe");
+    await fixture.seed(head);
+    await fixture.setRemoteHead(base);
+    const publisher = new QuarantinedGitPublisher(42, fixture.remote);
+    assert.equal(
+      await publisher.publish(fixture.quarantine, {
+        ...proposal(base, head),
+        repositoryId: 43,
+      }),
+      false,
+    );
+    assert.equal(
+      await publisher.publish(fixture.quarantine, {
+        ...proposal(base, head),
+        ref: "refs/heads/main",
+      }),
+      false,
+    );
+    assert.equal(await fixture.remoteHead(), base);
+  } finally {
+    await fixture.dispose();
+  }
+});
+
+test("broker never publishes a protected path change", async () => {
+  const fixture = await GitFixture.create();
+  try {
+    const base = await fixture.commit("README.md", "base");
+    await fixture.setRemoteHead(base);
+    await fixture.seed(base);
+    const head = await fixture.commit(
+      ".github/workflows/ci.yml",
+      "name: unsafe",
+    );
+    await fixture.pack();
+    const broker = new TrustedPushBroker(
+      new IntegrationEvidence(evidence(base, head)),
+      new TrustedPushValidationPipeline(),
+      new QuarantinedGitPublisher(42, fixture.remote),
+    );
+    assert.deepEqual(
+      await broker.publish({
+        bundlePath: fixture.bundle,
+        quarantineRepository: fixture.quarantine,
+        proposal: proposal(base, head),
+      }),
+      { allowed: false, reason: PushDecisionReason.ForbiddenPath },
+    );
+    assert.equal(await fixture.remoteHead(), base);
+  } finally {
+    await fixture.dispose();
+  }
+});
+
+test("publisher does not create a missing branch with an existing-head lease", async () => {
+  const fixture = await GitFixture.create();
+  try {
+    const base = await fixture.commit("README.md", "base");
+    const head = await fixture.commit("src/safe.ts", "safe");
+    await fixture.seed(head);
+    const publisher = new QuarantinedGitPublisher(42, fixture.remote);
+    assert.equal(
+      await publisher.publish(fixture.quarantine, proposal(base, head)),
+      false,
+    );
+    await assert.rejects(fixture.remoteHead());
   } finally {
     await fixture.dispose();
   }
