@@ -39,7 +39,13 @@ export type PushDecision =
 const SHA = /^[a-f0-9]{40}$/;
 const BRANCH = /^refs\/heads\/air\/issue-([1-9][0-9]*)$/;
 const PATH_SEGMENT = { Current: ".", Parent: ".." } as const;
-const PROTECTED = new Set([".gitmodules", "CODEOWNERS", ".github/CODEOWNERS"]);
+const PROTECTED = new Set([
+  ".gitmodules",
+  "CODEOWNERS",
+  ".github/CODEOWNERS",
+  "docs/CODEOWNERS",
+  ".github/workflows",
+]);
 
 export class PushAuthorizationPolicy {
   authorize(proposal: PushProposal, evidence: PushEvidence): PushDecision {

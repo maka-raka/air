@@ -132,6 +132,26 @@ provide an authenticated operator issuance CLI. Per-request isolation,
 history-wide protected-path checks and credential removal remain tracked in
 #111.
 
+### History-wide protected path validation
+
+The trusted quarantine reader collects the final tree diff and the union of
+paths changed by every commit reachable from the proposed SHA but not the
+expected SHA. Every parent edge is inspected, including merge parents and
+side branches. Renames are treated as deletion plus addition; submodule
+changes cannot be suppressed by Git diff configuration. The existing path
+policy is applied to this union, including workflows, .gitmodules and all
+three supported CODEOWNERS locations.
+
+A change subsequently reverted still counts. Merge edges are deliberately
+conservative: a protected path differing from any parent is denied even if
+the final tree matches the expected head. Empty intermediate commits are
+allowed, but an empty final diff is still denied. Incomplete or unrelated
+history, invalid paths, Git failures, or exceeding 128 new commits, 256
+parent edges, 299 distinct paths, a 128 KiB command output or the 15-second
+total scan budget fail closed. The reader requires a trusted, complete
+quarantine; this is not runtime isolation or an authenticated issuance
+workflow.
+
 ### Planned steps (separate changes)
 
 1. Run `air-check` from the operator's poller when a delivery's pull request has a new head, so nobody has to start it.

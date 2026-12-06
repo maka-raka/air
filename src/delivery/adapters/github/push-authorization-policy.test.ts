@@ -73,6 +73,9 @@ describe("PushAuthorizationPolicy", () => {
     for (const path of [
       ".github/workflows/ci.yml",
       ".github/CODEOWNERS",
+      "docs/CODEOWNERS",
+      "CODEOWNERS",
+      ".github/workflows",
       ".gitmodules",
       "../secret",
       "/etc/passwd",
