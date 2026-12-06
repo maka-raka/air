@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
+import { QuarantinedChangedPathsReader } from "./quarantined-changed-paths-reader.js";
 import { QuarantinedGitPublisher } from "./quarantined-git-publisher.js";
 import {
   BrokerFailure,
@@ -401,6 +402,300 @@ test("publisher does not create a missing branch with an existing-head lease", a
       false,
     );
     await assert.rejects(fixture.remoteHead());
+  } finally {
+    await fixture.dispose();
+  }
+});
+
+test("broker rejects a protected path changed and restored before the proposed head", async () => {
+  const fixture = await GitFixture.create();
+  try {
+    const path = ".github/workflows/ci.yml";
+    const base = await fixture.commit(path, "name: trusted");
+    await fixture.setRemoteHead(base);
+    await fixture.seed(base);
+    await fixture.commit(path, "name: untrusted");
+    await fixture.commit(path, "name: trusted");
+    const head = await fixture.commit("src/safe.ts", "safe");
+    await fixture.pack();
+    const broker = new TrustedPushBroker(
+      new IntegrationEvidence(evidence(base, head)),
+      new TrustedPushValidationPipeline(),
+      new QuarantinedGitPublisher(42, fixture.remote),
+    );
+    assert.deepEqual(
+      await broker.publish({
+        bundlePath: fixture.bundle,
+        quarantineRepository: fixture.quarantine,
+        proposal: proposal(base, head),
+      }),
+      { allowed: false, reason: PushDecisionReason.ForbiddenPath },
+    );
+    assert.equal(await fixture.remoteHead(), base);
+  } finally {
+    await fixture.dispose();
+  }
+});
+
+test("rejects protected changes on a merged side branch even when reverted", async () => {
+  const fixture = await GitFixture.create();
+  try {
+    const base = await fixture.commit("docs/CODEOWNERS", "* @trusted");
+    await fixture.seed(base);
+    await fixture.git(["-C", fixture.source, "branch", "side"]);
+    await fixture.commit("src/main.ts", "safe");
+    const main = await fixture.git([
+      "-C",
+      fixture.source,
+      "rev-parse",
+      "--abbrev-ref",
+      "HEAD",
+    ]);
+    await fixture.git(["-C", fixture.source, "checkout", "side"]);
+    await fixture.commit("docs/CODEOWNERS", "* @untrusted");
+    await fixture.commit("docs/CODEOWNERS", "* @trusted");
+    await fixture.commit("src/side.ts", "safe");
+    await fixture.git(["-C", fixture.source, "checkout", main]);
+    await fixture.git([
+      "-C",
+      fixture.source,
+      "merge",
+      "--no-ff",
+      "side",
+      "-m",
+      "merge",
+    ]);
+    const head = await fixture.git(["-C", fixture.source, "rev-parse", "HEAD"]);
+    await fixture.pack();
+    assert.deepEqual(
+      await new TrustedPushValidationPipeline().validate(
+        fixture.bundle,
+        fixture.quarantine,
+        proposal(base, head),
+        evidence(base, head),
+      ),
+      { allowed: false, reason: PushDecisionReason.ForbiddenPath },
+    );
+  } finally {
+    await fixture.dispose();
+  }
+});
+
+test("checks a merge against its second parent even if its first-parent diff is safe", async () => {
+  const fixture = await GitFixture.create();
+  try {
+    const ancestor = await fixture.commit("README.md", "base");
+    await fixture.git(["-C", fixture.source, "branch", "side", ancestor]);
+    const base = await fixture.commit("CODEOWNERS", "* @trusted");
+    await fixture.seed(base);
+    const main = await fixture.git([
+      "-C",
+      fixture.source,
+      "rev-parse",
+      "--abbrev-ref",
+      "HEAD",
+    ]);
+    await fixture.git(["-C", fixture.source, "checkout", "side"]);
+    await fixture.commit("src/side.ts", "safe");
+    await fixture.git(["-C", fixture.source, "checkout", main]);
+    await fixture.git([
+      "-C",
+      fixture.source,
+      "merge",
+      "--no-ff",
+      "side",
+      "-m",
+      "merge",
+    ]);
+    const head = await fixture.git(["-C", fixture.source, "rev-parse", "HEAD"]);
+    await fixture.pack();
+    assert.deepEqual(
+      await new TrustedPushValidationPipeline().validate(
+        fixture.bundle,
+        fixture.quarantine,
+        proposal(base, head),
+        evidence(base, head),
+      ),
+      { allowed: false, reason: PushDecisionReason.ForbiddenPath },
+    );
+  } finally {
+    await fixture.dispose();
+  }
+});
+
+test("accepts safe merge history and intermediate empty commits", async () => {
+  const fixture = await GitFixture.create();
+  try {
+    const base = await fixture.commit("CODEOWNERS", "* @trusted");
+    await fixture.seed(base);
+    await fixture.git(["-C", fixture.source, "branch", "side"]);
+    await fixture.commit("src/main.ts", "safe");
+    const main = await fixture.git([
+      "-C",
+      fixture.source,
+      "rev-parse",
+      "--abbrev-ref",
+      "HEAD",
+    ]);
+    await fixture.git(["-C", fixture.source, "checkout", "side"]);
+    await fixture.git([
+      "-C",
+      fixture.source,
+      "commit",
+      "--allow-empty",
+      "-m",
+      "empty",
+    ]);
+    await fixture.commit("src/side.ts", "safe");
+    await fixture.git(["-C", fixture.source, "checkout", main]);
+    await fixture.git([
+      "-C",
+      fixture.source,
+      "merge",
+      "--no-ff",
+      "side",
+      "-m",
+      "merge",
+    ]);
+    const head = await fixture.git(["-C", fixture.source, "rev-parse", "HEAD"]);
+    await fixture.pack();
+    assert.deepEqual(
+      await new TrustedPushValidationPipeline().validate(
+        fixture.bundle,
+        fixture.quarantine,
+        proposal(base, head),
+        evidence(base, head),
+      ),
+      { allowed: true },
+    );
+  } finally {
+    await fixture.dispose();
+  }
+});
+
+test("fails closed instead of truncating history beyond the commit budget", async () => {
+  const fixture = await GitFixture.create();
+  try {
+    const base = await fixture.commit("README.md", "base");
+    await fixture.seed(base);
+    let head = await fixture.commit("src/safe.ts", "safe");
+    const tree = await fixture.git([
+      "-C",
+      fixture.source,
+      "rev-parse",
+      "HEAD^{tree}",
+    ]);
+    for (let index = 0; index < 128; index++) {
+      head = await fixture.git([
+        "-C",
+        fixture.source,
+        "commit-tree",
+        tree,
+        "-p",
+        head,
+        "-m",
+        `commit ${index}`,
+      ]);
+    }
+    await fixture.git([
+      "-C",
+      fixture.source,
+      "update-ref",
+      "refs/heads/long-history",
+      head,
+    ]);
+    await fixture.pack();
+    assert.deepEqual(
+      await new TrustedPushValidationPipeline().validate(
+        fixture.bundle,
+        fixture.quarantine,
+        proposal(base, head),
+        evidence(base, head),
+      ),
+      { allowed: false, reason: ValidationFailure.ChangedPaths },
+    );
+  } finally {
+    await fixture.dispose();
+  }
+});
+
+test("rejects renaming a protected file to an unprotected path and back", async () => {
+  const fixture = await GitFixture.create();
+  try {
+    const base = await fixture.commit("CODEOWNERS", "* @trusted");
+    await fixture.seed(base);
+    await fixture.git(["-C", fixture.source, "mv", "CODEOWNERS", "owners.txt"]);
+    await fixture.git(["-C", fixture.source, "commit", "-m", "rename"]);
+    await fixture.git(["-C", fixture.source, "mv", "owners.txt", "CODEOWNERS"]);
+    await fixture.git(["-C", fixture.source, "commit", "-m", "restore"]);
+    const head = await fixture.commit("src/safe.ts", "safe");
+    await fixture.pack();
+    assert.deepEqual(
+      await new TrustedPushValidationPipeline().validate(
+        fixture.bundle,
+        fixture.quarantine,
+        proposal(base, head),
+        evidence(base, head),
+      ),
+      { allowed: false, reason: PushDecisionReason.ForbiddenPath },
+    );
+  } finally {
+    await fixture.dispose();
+  }
+});
+
+test("rejects incomplete shallow quarantine history", async () => {
+  const fixture = await GitFixture.create();
+  try {
+    const base = await fixture.commit("README.md", "base");
+    const head = await fixture.commit("src/safe.ts", "safe");
+    await fixture.seed(head);
+    await writeFile(join(fixture.quarantine, "shallow"), base + "\n");
+    assert.equal(
+      await new QuarantinedChangedPathsReader().read(
+        fixture.quarantine,
+        base,
+        head,
+      ),
+      null,
+    );
+  } finally {
+    await fixture.dispose();
+  }
+});
+
+test("rejects a path budget exceeded cumulatively across intermediate commits", async () => {
+  const fixture = await GitFixture.create();
+  try {
+    const base = await fixture.commit("README.md", "base");
+    await fixture.seed(base);
+    for (const batch of ["first", "second"]) {
+      await Promise.all(
+        Array.from({ length: 150 }, (_, index) =>
+          writeFile(join(fixture.source, `${batch}-${index}.txt`), "temporary"),
+        ),
+      );
+      await fixture.git(["-C", fixture.source, "add", "--all"]);
+      await fixture.git(["-C", fixture.source, "commit", "-m", batch]);
+      await fixture.git([
+        "-C",
+        fixture.source,
+        "rm",
+        ...Array.from({ length: 150 }, (_, index) => `${batch}-${index}.txt`),
+      ]);
+      await fixture.git(["-C", fixture.source, "commit", "-m", "remove"]);
+    }
+    const head = await fixture.commit("src/safe.ts", "safe");
+    await fixture.pack();
+    assert.deepEqual(
+      await new TrustedPushValidationPipeline().validate(
+        fixture.bundle,
+        fixture.quarantine,
+        proposal(base, head),
+        evidence(base, head),
+      ),
+      { allowed: false, reason: ValidationFailure.ChangedPaths },
+    );
   } finally {
     await fixture.dispose();
   }
