@@ -114,3 +114,21 @@ test("rejects an unsuccessful GitHub response", async () => {
   const { issuer } = setup(validPayload(), 403);
   assert.equal(await issuer.issue(42), null);
 });
+
+test("rejects unexpected token permissions", async () => {
+  const payload = validPayload();
+  payload.permissions = {
+    contents: "write",
+    metadata: "read",
+    workflows: "write",
+  };
+  const { issuer } = setup(payload);
+  assert.equal(await issuer.issue(42), null);
+});
+
+test("accepts the implicit read-only metadata permission", async () => {
+  const payload = validPayload();
+  payload.permissions = { contents: "write", metadata: "read" };
+  const { issuer } = setup(payload);
+  assert.equal((await issuer.issue(42))?.repositoryId, 42);
+});

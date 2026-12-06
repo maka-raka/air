@@ -83,6 +83,29 @@ blindly, verify the ref independently. The live GitHub transport, authenticated
 approval store, history-wide protected-path review and credential isolation
 are still required before enabling publication in the runtime or closing #124.
 
+### GitHub App publication adapter (not activated)
+
+The GitHub-specific adapter shares the native lease transport with the local
+publication proof. It uses the broker's installation token issuer, requires
+a token scoped to the one configured repository and Contents:write (implicit
+Metadata:read is permitted), verifies the repository's immutable ID and name
+via authenticated REST, and checks expiry again before pushing.
+
+The Git URL is constructed from trusted configuration, not from the proposal.
+The HTTPS Git invocation uses an environment-backed, URL-scoped Basic auth
+header rather than a credential in argv, remote URL, or persisted Git config.
+HTTPS only, TLS verification and no redirects; global config and credential
+helpers are disabled. The native exact old-SHA lease remains the mutation
+precondition. Only a successful fast-forward result counts as a publish.
+A timeout or uncertain result must be reconciled independently.
+
+The token is visible to the privileged process and its Git child; environment
+scoping is not an OS isolation boundary. Quarantine and its Git configuration
+must be broker-owned and inaccessible to the agent. No consumer/runtime
+wiring or real GitHub write test is included here. Continue tracking this
+through #111; authenticated approvals, per-request staging, protected-path
+history checks and agent credential removal remain required.
+
 ### Planned steps (separate changes)
 
 1. Run `air-check` from the operator's poller when a delivery's pull request has a new head, so nobody has to start it.
