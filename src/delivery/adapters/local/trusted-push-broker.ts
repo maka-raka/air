@@ -2,6 +2,7 @@ import type {
   PushEvidence,
   PushProposal,
 } from "../github/push-authorization-policy.js";
+import type { QuarantinedPushPublicationPort } from "./quarantined-git-publisher.js";
 import {
   TrustedPushValidationPipeline,
   type TrustedValidationDecision,
@@ -10,6 +11,7 @@ import {
 export const BrokerFailure = {
   EvidenceUnavailable: "evidence-unavailable",
   ValidationFailed: "validation-failed",
+  PublicationFailed: "publication-failed",
 } as const;
 
 export type BrokerFailure = (typeof BrokerFailure)[keyof typeof BrokerFailure];
@@ -33,14 +35,52 @@ export abstract class TrustedPushEvidenceProvider {
 }
 
 /**
- * Authorization-only foundation. Does not push, hold credentials, or
- * expose a publication capability to the untrusted agent runtime.
+ * Trusted-only broker. Evaluation does not publish; publication requires an
+ * explicitly injected port and reuses the exact validated proposal.
  */
 export class TrustedPushBroker {
   constructor(
     private readonly evidenceProvider: TrustedPushEvidenceProvider,
     private readonly validation = new TrustedPushValidationPipeline(),
+    private readonly publisher?: QuarantinedPushPublicationPort,
   ) {}
+
+  /** No publish capability is available unless a trusted composition supplies it. */
+  async publish(request: TrustedPushRequest): Promise<BrokerDecision> {
+    if (!this.publisher) {
+      return { allowed: false, reason: BrokerFailure.PublicationFailed };
+    }
+    const snapshot = this.snapshot(request);
+    const decision = await this.evaluate(snapshot);
+    if (!decision.allowed) return decision;
+    try {
+      const published = await this.publisher.publish(
+        snapshot.quarantineRepository,
+        snapshot.proposal,
+      );
+      return published
+        ? { allowed: true }
+        : { allowed: false, reason: BrokerFailure.PublicationFailed };
+    } catch {
+      return { allowed: false, reason: BrokerFailure.PublicationFailed };
+    }
+  }
+
+  private snapshot(request: TrustedPushRequest): TrustedPushRequest {
+    const proposal = Object.freeze({
+      repositoryId: request.proposal.repositoryId,
+      issue: request.proposal.issue,
+      ref: request.proposal.ref,
+      expectedHead: request.proposal.expectedHead,
+      newHead: request.proposal.newHead,
+      changedPaths: Object.freeze([]),
+    });
+    return Object.freeze({
+      bundlePath: request.bundlePath,
+      quarantineRepository: request.quarantineRepository,
+      proposal,
+    });
+  }
 
   async evaluate(request: TrustedPushRequest): Promise<BrokerDecision> {
     let evidence: PushEvidence | null;
