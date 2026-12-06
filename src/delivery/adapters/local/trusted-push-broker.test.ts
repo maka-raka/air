@@ -161,3 +161,26 @@ test("publication uses the immutable proposal captured before validation", async
   });
   assert.deepEqual(await broker.publish(input), { allowed: true });
 });
+
+test("broker rechecks approval after quarantine validation to deny expiry before publication", async () => {
+  let reads = 0;
+  let published = false;
+  const provider = new (class extends TrustedPushEvidenceProvider {
+    override async load() {
+      reads += 1;
+      return reads === 1 ? Evidence : null;
+    }
+  })();
+  const broker = new TrustedPushBroker(provider, new ValidationStub(), {
+    async publish() {
+      published = true;
+      return true;
+    },
+  });
+  assert.deepEqual(await broker.publish(Request), {
+    allowed: false,
+    reason: BrokerFailure.EvidenceUnavailable,
+  });
+  assert.equal(reads, 2);
+  assert.equal(published, false);
+});

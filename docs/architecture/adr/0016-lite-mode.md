@@ -106,6 +106,32 @@ wiring or real GitHub write test is included here. Continue tracking this
 through #111; authenticated approvals, per-request staging, protected-path
 history checks and agent credential removal remain required.
 
+### Signed push approvals
+
+The operator can issue an Ed25519-signed approval in the distinct push-approval
+signature domain. The signed tuple binds repository ID, issue, canonical issue
+ref, expected remote HEAD and approved commit, together with issuance and
+expiration timestamps (maximum lifetime 15 minutes). The reader needs only the
+public key. Missing, malformed, mismatched, future-dated, expired or invalidly
+signed approvals fail closed.
+
+The filesystem adapter requires an existing absolute, process-owned 0700
+directory and private 0600 regular files. The operator controls the directory
+and its parent path; the agent must not have access to them or the signing key.
+Approval replacement is atomic; symlinks and oversized records are rejected.
+This is an approval store, not a one-time consumption or revocation ledger.
+The same exact tuple may be approved until expiry; the native remote lease
+still guards against stale HEADs.
+
+The quarantine evidence provider verifies repository identity and the existing
+remote ref without requiring the proposed local commit to exist on GitHub.
+The broker refreshes evidence after local validation and before dispatching
+publication. Expiry is checked at that boundary, not guaranteed throughout
+an external Git operation. This change does not activate the runtime or
+provide an authenticated operator issuance CLI. Per-request isolation,
+history-wide protected-path checks and credential removal remain tracked in
+#111.
+
 ### Planned steps (separate changes)
 
 1. Run `air-check` from the operator's poller when a delivery's pull request has a new head, so nobody has to start it.
