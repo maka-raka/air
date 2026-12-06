@@ -3,6 +3,10 @@ import {
   type PushEvidence,
   type PushProposal,
 } from "../github/push-authorization-policy.js";
+import type {
+  QuarantineSession,
+  QuarantineSessionFactory,
+} from "./git-quarantine-session-factory.js";
 import type { QuarantinedPushPublicationPort } from "./quarantined-git-publisher.js";
 import {
   TrustedPushValidationPipeline,
@@ -11,6 +15,8 @@ import {
 
 export const BrokerFailure = {
   EvidenceUnavailable: "evidence-unavailable",
+  QuarantineUnavailable: "quarantine-unavailable",
+  QuarantineCleanupFailed: "quarantine-cleanup-failed",
   ValidationFailed: "validation-failed",
   PublicationFailed: "publication-failed",
 } as const;
@@ -23,7 +29,6 @@ export type BrokerDecision =
 
 export type TrustedPushRequest = Readonly<{
   bundlePath: string;
-  quarantineRepository: string;
   proposal: PushProposal;
 }>;
 
@@ -36,40 +41,111 @@ export abstract class TrustedPushEvidenceProvider {
 }
 
 /**
- * Trusted-only broker. Evaluation does not publish; publication requires an
- * explicitly injected port and reuses the exact validated proposal.
+ * Trusted-only broker. Every operation owns one disposable quarantine.
+ * Publication uses the exact validated proposal and same private snapshot.
  */
 export class TrustedPushBroker {
   constructor(
     private readonly evidenceProvider: TrustedPushEvidenceProvider,
+    private readonly sessions: QuarantineSessionFactory,
     private readonly validation = new TrustedPushValidationPipeline(),
     private readonly publisher?: QuarantinedPushPublicationPort,
   ) {}
 
-  /** No publish capability is available unless a trusted composition supplies it. */
   async publish(request: TrustedPushRequest): Promise<BrokerDecision> {
-    if (!this.publisher) {
+    if (!this.publisher)
       return { allowed: false, reason: BrokerFailure.PublicationFailed };
-    }
-    const snapshot = this.snapshot(request);
-    const decision = await this.evaluate(snapshot);
-    if (!decision.allowed) return decision;
-    const fresh = await this.loadEvidence(snapshot.proposal);
-    if (!fresh)
+    return this.run(request, (session, proposal) =>
+      this.publishValidated(session, proposal),
+    );
+  }
+
+  async evaluate(request: TrustedPushRequest): Promise<BrokerDecision> {
+    return this.run(request, async () => ({ allowed: true }));
+  }
+
+  private async run(
+    input: TrustedPushRequest,
+    validated: (
+      session: QuarantineSession,
+      proposal: PushProposal,
+    ) => Promise<BrokerDecision>,
+  ): Promise<BrokerDecision> {
+    const request = this.snapshot(input);
+    const evidence = await this.loadEvidence(request.proposal);
+    if (!evidence)
       return { allowed: false, reason: BrokerFailure.EvidenceUnavailable };
     const authorized = new PushAuthorizationPolicy().authorize(
-      snapshot.proposal,
-      fresh,
+      request.proposal,
+      evidence,
     );
     if (!authorized.allowed) return authorized;
+    let session: QuarantineSession;
     try {
-      const published = await this.publisher.publish(
-        snapshot.quarantineRepository,
-        snapshot.proposal,
+      session = await this.sessions.open(request.bundlePath, request.proposal);
+    } catch {
+      return { allowed: false, reason: BrokerFailure.QuarantineUnavailable };
+    }
+    let decision: BrokerDecision;
+    try {
+      const result = await this.validation.validate(
+        session.bundlePath,
+        session.repository,
+        request.proposal,
+        evidence,
       );
-      return published
-        ? { allowed: true }
-        : { allowed: false, reason: BrokerFailure.PublicationFailed };
+      decision = await this.finish(
+        result,
+        session,
+        request.proposal,
+        validated,
+      );
+    } catch {
+      decision = { allowed: false, reason: BrokerFailure.ValidationFailed };
+    } finally {
+      try {
+        await session.dispose();
+      } catch {
+        // Publication may already have happened: reconcile remote state.
+        decision = {
+          allowed: false,
+          reason: BrokerFailure.QuarantineCleanupFailed,
+        };
+      }
+    }
+    return decision;
+  }
+
+  private async finish(
+    result: TrustedValidationDecision,
+    session: QuarantineSession,
+    proposal: PushProposal,
+    validated: (
+      session: QuarantineSession,
+      proposal: PushProposal,
+    ) => Promise<BrokerDecision>,
+  ): Promise<BrokerDecision> {
+    if (!result.allowed) return result;
+    return validated(session, proposal);
+  }
+
+  private async publishValidated(
+    session: QuarantineSession,
+    proposal: PushProposal,
+  ): Promise<BrokerDecision> {
+    const fresh = await this.loadEvidence(proposal);
+    if (!fresh)
+      return { allowed: false, reason: BrokerFailure.EvidenceUnavailable };
+    const authorized = new PushAuthorizationPolicy().authorize(proposal, fresh);
+    if (!authorized.allowed) return authorized;
+    try {
+      const published = await this.publisher?.publish(
+        session.repository,
+        proposal,
+      );
+      if (!published)
+        return { allowed: false, reason: BrokerFailure.PublicationFailed };
+      return { allowed: true };
     } catch {
       return { allowed: false, reason: BrokerFailure.PublicationFailed };
     }
@@ -84,11 +160,7 @@ export class TrustedPushBroker {
       newHead: request.proposal.newHead,
       changedPaths: Object.freeze([]),
     });
-    return Object.freeze({
-      bundlePath: request.bundlePath,
-      quarantineRepository: request.quarantineRepository,
-      proposal,
-    });
+    return Object.freeze({ bundlePath: request.bundlePath, proposal });
   }
 
   private async loadEvidence(
@@ -98,23 +170,6 @@ export class TrustedPushBroker {
       return await this.evidenceProvider.load(proposal);
     } catch {
       return null;
-    }
-  }
-
-  async evaluate(request: TrustedPushRequest): Promise<BrokerDecision> {
-    const evidence = await this.loadEvidence(request.proposal);
-    if (!evidence) {
-      return { allowed: false, reason: BrokerFailure.EvidenceUnavailable };
-    }
-    try {
-      return await this.validation.validate(
-        request.bundlePath,
-        request.quarantineRepository,
-        request.proposal,
-        evidence,
-      );
-    } catch {
-      return { allowed: false, reason: BrokerFailure.ValidationFailed };
     }
   }
 }

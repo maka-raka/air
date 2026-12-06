@@ -1,11 +1,23 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  link,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
 import { QuarantinedChangedPathsReader } from "./quarantined-changed-paths-reader.js";
+import { GitQuarantineSessionFactory } from "./git-quarantine-session-factory.js";
 import { QuarantinedGitPublisher } from "./quarantined-git-publisher.js";
 import {
   BrokerFailure,
@@ -41,6 +53,7 @@ class GitFixture {
       join(root, "proposal.bundle"),
       join(root, "remote.git"),
     );
+    await mkdir(join(root, "staging"), { mode: 0o700 });
     await fixture.git(["init", fixture.source]);
     await fixture.git(["init", "--bare", fixture.quarantine]);
     await fixture.git(["init", "--bare", fixture.remote]);
@@ -107,6 +120,18 @@ class GitFixture {
 
   async remoteHead(): Promise<string> {
     return this.git(["--git-dir", this.remote, "rev-parse", Ref]);
+  }
+
+  sessions(): GitQuarantineSessionFactory {
+    return new GitQuarantineSessionFactory(
+      join(this.root, "staging"),
+      this.remote,
+      42,
+    );
+  }
+
+  async staged(): Promise<string[]> {
+    return readdir(join(this.root, "staging"));
   }
 
   async dispose(): Promise<void> {
@@ -244,18 +269,19 @@ test("broker publishes only the validated commit from quarantine into a separate
     await fixture.pack();
     const broker = new TrustedPushBroker(
       new IntegrationEvidence(evidence(base, head)),
+      fixture.sessions(),
       new TrustedPushValidationPipeline(),
       new QuarantinedGitPublisher(42, fixture.remote),
     );
     assert.deepEqual(
       await broker.publish({
         bundlePath: fixture.bundle,
-        quarantineRepository: fixture.quarantine,
         proposal: proposal(base, head),
       }),
       { allowed: true },
     );
     assert.equal(await fixture.remoteHead(), head);
+    assert.deepEqual(await fixture.staged(), []);
   } finally {
     await fixture.dispose();
   }
@@ -273,6 +299,7 @@ test("exact lease refuses an intervening fast-forward even when proposed commit 
     const publisher = new QuarantinedGitPublisher(42, fixture.remote);
     const broker = new TrustedPushBroker(
       new IntegrationEvidence(evidence(base, head)),
+      fixture.sessions(),
       new TrustedPushValidationPipeline(),
       {
         async publish(quarantine, validated) {
@@ -285,12 +312,12 @@ test("exact lease refuses an intervening fast-forward even when proposed commit 
     assert.deepEqual(
       await broker.publish({
         bundlePath: fixture.bundle,
-        quarantineRepository: fixture.quarantine,
         proposal: proposal(base, head),
       }),
       { allowed: false, reason: BrokerFailure.PublicationFailed },
     );
     assert.equal(await fixture.remoteHead(), intermediate);
+    assert.deepEqual(await fixture.staged(), []);
   } finally {
     await fixture.dispose();
   }
@@ -309,6 +336,7 @@ test("publisher refuses a stale replay when the remote already contains the prop
       false,
     );
     assert.equal(await fixture.remoteHead(), head);
+    assert.deepEqual(await fixture.staged(), []);
   } finally {
     await fixture.dispose();
   }
@@ -327,6 +355,7 @@ test("publisher refuses a non-fast-forward even with matching lease and local ob
       false,
     );
     assert.equal(await fixture.remoteHead(), head);
+    assert.deepEqual(await fixture.staged(), []);
   } finally {
     await fixture.dispose();
   }
@@ -355,6 +384,7 @@ test("publisher refuses mismatched repository identity and ref", async () => {
       false,
     );
     assert.equal(await fixture.remoteHead(), base);
+    assert.deepEqual(await fixture.staged(), []);
   } finally {
     await fixture.dispose();
   }
@@ -373,18 +403,19 @@ test("broker never publishes a protected path change", async () => {
     await fixture.pack();
     const broker = new TrustedPushBroker(
       new IntegrationEvidence(evidence(base, head)),
+      fixture.sessions(),
       new TrustedPushValidationPipeline(),
       new QuarantinedGitPublisher(42, fixture.remote),
     );
     assert.deepEqual(
       await broker.publish({
         bundlePath: fixture.bundle,
-        quarantineRepository: fixture.quarantine,
         proposal: proposal(base, head),
       }),
       { allowed: false, reason: PushDecisionReason.ForbiddenPath },
     );
     assert.equal(await fixture.remoteHead(), base);
+    assert.deepEqual(await fixture.staged(), []);
   } finally {
     await fixture.dispose();
   }
@@ -420,18 +451,19 @@ test("broker rejects a protected path changed and restored before the proposed h
     await fixture.pack();
     const broker = new TrustedPushBroker(
       new IntegrationEvidence(evidence(base, head)),
+      fixture.sessions(),
       new TrustedPushValidationPipeline(),
       new QuarantinedGitPublisher(42, fixture.remote),
     );
     assert.deepEqual(
       await broker.publish({
         bundlePath: fixture.bundle,
-        quarantineRepository: fixture.quarantine,
         proposal: proposal(base, head),
       }),
       { allowed: false, reason: PushDecisionReason.ForbiddenPath },
     );
     assert.equal(await fixture.remoteHead(), base);
+    assert.deepEqual(await fixture.staged(), []);
   } finally {
     await fixture.dispose();
   }
@@ -696,6 +728,140 @@ test("rejects a path budget exceeded cumulatively across intermediate commits", 
       ),
       { allowed: false, reason: ValidationFailure.ChangedPaths },
     );
+  } finally {
+    await fixture.dispose();
+  }
+});
+
+test("concurrent sessions own independent bare object databases and immutable bundle snapshots", async () => {
+  const fixture = await GitFixture.create();
+  try {
+    const base = await fixture.commit("README.md", "base");
+    await fixture.setRemoteHead(base);
+    const head = await fixture.commit("src/safe.ts", "safe");
+    await fixture.pack();
+    const original = await readFile(fixture.bundle);
+    const sessions = fixture.sessions();
+    const [first, second] = await Promise.all([
+      sessions.open(fixture.bundle, proposal(base, head)),
+      sessions.open(fixture.bundle, proposal(base, head)),
+    ]);
+    try {
+      assert.notEqual(first.repository, second.repository);
+      assert.notEqual(first.bundlePath, second.bundlePath);
+      assert.equal(
+        (await lstat(join(first.repository, ".."))).mode & 0o777,
+        0o700,
+      );
+      assert.equal((await lstat(first.bundlePath)).mode & 0o777, 0o600);
+      await assert.rejects(
+        lstat(join(first.repository, "objects/info/alternates")),
+      );
+      await assert.rejects(
+        fixture.git(["--git-dir", first.repository, "cat-file", "-t", head]),
+      );
+      await writeFile(fixture.bundle, "mutated after staging");
+      assert.deepEqual(await readFile(first.bundlePath), original);
+      assert.deepEqual(await readFile(second.bundlePath), original);
+      assert.deepEqual(
+        await new TrustedPushValidationPipeline().validate(
+          first.bundlePath,
+          first.repository,
+          proposal(base, head),
+          evidence(base, head),
+        ),
+        { allowed: true },
+      );
+      assert.equal(
+        await fixture.git([
+          "--git-dir",
+          first.repository,
+          "cat-file",
+          "-t",
+          head,
+        ]),
+        "commit",
+      );
+      await assert.rejects(
+        fixture.git(["--git-dir", second.repository, "cat-file", "-t", head]),
+      );
+      await first.dispose();
+      assert.equal(
+        await fixture.git([
+          "--git-dir",
+          second.repository,
+          "cat-file",
+          "-t",
+          base,
+        ]),
+        "commit",
+      );
+    } finally {
+      await first.dispose();
+      await second.dispose();
+    }
+    assert.deepEqual(await fixture.staged(), []);
+  } finally {
+    await fixture.dispose();
+  }
+});
+
+test("rejects linked ingress, wrong repository, missing seed and unsafe staging root without residue", async () => {
+  const fixture = await GitFixture.create();
+  try {
+    const base = await fixture.commit("README.md", "base");
+    await fixture.setRemoteHead(base);
+    const head = await fixture.commit("src/safe.ts", "safe");
+    await fixture.pack();
+    const sessions = fixture.sessions();
+    const request = proposal(base, head);
+    const symbolic = join(fixture.root, "symbolic.bundle");
+    await symlink(fixture.bundle, symbolic);
+    await assert.rejects(sessions.open(symbolic, request));
+    const hard = join(fixture.root, "hard.bundle");
+    await link(fixture.bundle, hard);
+    await assert.rejects(sessions.open(fixture.bundle, request));
+    await rm(hard);
+    await assert.rejects(
+      sessions.open(fixture.bundle, { ...request, repositoryId: 43 }),
+    );
+    await assert.rejects(
+      sessions.open(fixture.bundle, {
+        ...request,
+        expectedHead: "c".repeat(40),
+      }),
+    );
+    assert.deepEqual(await fixture.staged(), []);
+    await chmod(join(fixture.root, "staging"), 0o755);
+    await assert.rejects(sessions.open(fixture.bundle, request));
+    assert.deepEqual(await fixture.staged(), []);
+  } finally {
+    await fixture.dispose();
+  }
+});
+
+test("broker removes failed-import quarantine and leaves the remote unchanged", async () => {
+  const fixture = await GitFixture.create();
+  try {
+    const base = await fixture.commit("README.md", "base");
+    await fixture.setRemoteHead(base);
+    const head = await fixture.commit("src/safe.ts", "safe");
+    await writeFile(fixture.bundle, "not a Git bundle");
+    const broker = new TrustedPushBroker(
+      new IntegrationEvidence(evidence(base, head)),
+      fixture.sessions(),
+      new TrustedPushValidationPipeline(),
+      new QuarantinedGitPublisher(42, fixture.remote),
+    );
+    assert.deepEqual(
+      await broker.publish({
+        bundlePath: fixture.bundle,
+        proposal: proposal(base, head),
+      }),
+      { allowed: false, reason: ValidationFailure.Import },
+    );
+    assert.deepEqual(await fixture.staged(), []);
+    assert.equal(await fixture.remoteHead(), base);
   } finally {
     await fixture.dispose();
   }
