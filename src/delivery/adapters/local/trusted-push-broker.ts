@@ -1,6 +1,7 @@
-import type {
-  PushEvidence,
-  PushProposal,
+import {
+  PushAuthorizationPolicy,
+  type PushEvidence,
+  type PushProposal,
 } from "../github/push-authorization-policy.js";
 import type { QuarantinedPushPublicationPort } from "./quarantined-git-publisher.js";
 import {
@@ -53,6 +54,14 @@ export class TrustedPushBroker {
     const snapshot = this.snapshot(request);
     const decision = await this.evaluate(snapshot);
     if (!decision.allowed) return decision;
+    const fresh = await this.loadEvidence(snapshot.proposal);
+    if (!fresh)
+      return { allowed: false, reason: BrokerFailure.EvidenceUnavailable };
+    const authorized = new PushAuthorizationPolicy().authorize(
+      snapshot.proposal,
+      fresh,
+    );
+    if (!authorized.allowed) return authorized;
     try {
       const published = await this.publisher.publish(
         snapshot.quarantineRepository,
@@ -82,13 +91,18 @@ export class TrustedPushBroker {
     });
   }
 
-  async evaluate(request: TrustedPushRequest): Promise<BrokerDecision> {
-    let evidence: PushEvidence | null;
+  private async loadEvidence(
+    proposal: PushProposal,
+  ): Promise<PushEvidence | null> {
     try {
-      evidence = await this.evidenceProvider.load(request.proposal);
+      return await this.evidenceProvider.load(proposal);
     } catch {
-      return { allowed: false, reason: BrokerFailure.EvidenceUnavailable };
+      return null;
     }
+  }
+
+  async evaluate(request: TrustedPushRequest): Promise<BrokerDecision> {
+    const evidence = await this.loadEvidence(request.proposal);
     if (!evidence) {
       return { allowed: false, reason: BrokerFailure.EvidenceUnavailable };
     }
