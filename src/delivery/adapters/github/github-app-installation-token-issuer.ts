@@ -16,7 +16,8 @@ export type GitHubAppCredentials = Readonly<{
   apiUrl?: string;
 }>;
 
-const Permission = { Write: "write" } as const;
+const Permission = { Write: "write", Read: "read" } as const;
+const PermissionName = { Contents: "contents", Metadata: "metadata" } as const;
 const Http = { Post: "POST" } as const;
 const MIN_VALIDITY_MS = 30_000;
 
@@ -46,7 +47,9 @@ export class GitHubAppInstallationTokenIssuer implements GitHubAppTokenIssuer {
     }
     if (!privateKeyPem.trim())
       throw new Error("Missing GitHub App private key");
-    this.request = credentials.request ?? ((url, init) => fetch(url, init));
+    this.request =
+      credentials.request ??
+      ((url, init) => fetch(url, { ...init, redirect: "error" }));
     this.now = credentials.now ?? Date.now;
     this.apiUrl = (credentials.apiUrl ?? "https://api.github.com").replace(
       /\/$/,
@@ -111,6 +114,14 @@ export class GitHubAppInstallationTokenIssuer implements GitHubAppTokenIssuer {
     if (!object(repository) || repository.id !== repositoryId) return null;
     if (!object(payload.permissions)) return null;
     if (payload.permissions.contents !== Permission.Write) return null;
+    if (!this.isScopedPermission(payload.permissions)) return null;
     return { token: payload.token, repositoryId, expiresAt };
+  }
+
+  private isScopedPermission(permissions: Record<string, unknown>): boolean {
+    return Object.entries(permissions).every(([name, value]) => {
+      if (name === PermissionName.Contents) return value === Permission.Write;
+      return name === PermissionName.Metadata && value === Permission.Read;
+    });
   }
 }
