@@ -152,6 +152,35 @@ total scan budget fail closed. The reader requires a trusted, complete
 quarantine; this is not runtime isolation or an authenticated issuance
 workflow.
 
+### Per-request quarantine lifecycle
+
+The local trusted broker no longer receives a quarantine repository path.
+After independently resolving and authorizing the proposal, its injected
+session factory allocates a fresh directory under an operator-owned absolute
+0700 root. It copies at most 32 MiB from a regular, single-link ingress file
+using a no-follow descriptor into a private 0600 bundle snapshot, then initializes
+an empty bare Git repository with no templates. It fetches only the exact
+approved expected SHA from a configured, operator-controlled complete bare
+seed repository mapped to the configured repository ID. No working tree,
+agent configuration, alternates or credentials are shared. The operator
+must maintain the seed repository from the trusted remote and resolve the
+ingress path; neither the staging root nor the seed or their parents may be
+agent-writable. The agent must not be able to read the private staging root.
+
+Validation and publication use that same snapshot, repository and immutable
+proposal. Evidence is refreshed before publication. Each evaluation or
+publication disposes its own staging directory after success, denial or
+exception; failed setup also attempts cleanup. Cleanup failure is reported
+separately because publication may already have occurred; reconcile the
+remote ref before retrying. Process termination or filesystem failure may
+leave private residue; operators must monitor and remove orphan sessions
+safely. Deployment-level concurrency, disk quotas and orphan recovery remain
+separate concerns.
+
+This changes the local quarantine broker only. It does not activate the
+legacy socket/runtime composition, provide the trusted mirror refresh or
+authenticated operator issuance workflow, or remove agent write credentials.
+
 ### Planned steps (separate changes)
 
 1. Run `air-check` from the operator's poller when a delivery's pull request has a new head, so nobody has to start it.

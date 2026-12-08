@@ -24,6 +24,18 @@ export class QuarantinedGitBundleVerifier {
     if (!Sha.test(expectedCommit)) return false;
     if (!(await this.guard.inspect(bundlePath))) return false;
     try {
+      const options = {
+        timeout: TimeoutMs,
+        maxBuffer: MaxOutputBytes,
+        env: {
+          PATH: process.env.PATH,
+          GIT_CONFIG_NOSYSTEM: "1",
+          GIT_CONFIG_GLOBAL: "/dev/null",
+          GIT_NO_REPLACE_OBJECTS: "1",
+          GIT_OPTIONAL_LOCKS: "0",
+          GIT_TERMINAL_PROMPT: "0",
+        },
+      };
       const { stdout: bare } = await exec(
         "git",
         [
@@ -32,18 +44,18 @@ export class QuarantinedGitBundleVerifier {
           "rev-parse",
           "--is-bare-repository",
         ],
-        { timeout: TimeoutMs, maxBuffer: MaxOutputBytes },
+        options,
       );
       if (bare.trim() !== GitBoolean.True) return false;
       await exec(
         "git",
         ["--git-dir", quarantineRepository, "bundle", "verify", bundlePath],
-        { timeout: TimeoutMs, maxBuffer: MaxOutputBytes },
+        options,
       );
       const { stdout: heads } = await exec(
         "git",
         ["--git-dir", quarantineRepository, "bundle", "list-heads", bundlePath],
-        { timeout: TimeoutMs, maxBuffer: MaxOutputBytes },
+        options,
       );
       const advertised = heads
         .trim()
