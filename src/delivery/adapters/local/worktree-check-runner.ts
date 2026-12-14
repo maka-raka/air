@@ -94,7 +94,6 @@ export const spawnShell: ShellRunner = async (command, options) => {
  * Runs untrusted checks in an isolated Docker container, never on the operator host.
  * A missing Docker daemon fails closed. No agent-controlled environment is forwarded.
  */
-const CONTAINER_RUNNING = "true";
 const FILE_NOT_FOUND = "ENOENT";
 const SANDBOX_IMAGE =
   "node:24-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54";
@@ -218,37 +217,71 @@ async function prepareDependencies(
   return true;
 }
 
-async function removeSandboxContainer(name: string): Promise<void> {
-  await execFileAsync("docker", ["rm", "--force", name], {
-    timeout: 15000,
-    env: { PATH: process.env.PATH },
-  }).catch(async () => {
-    const inspection = await execFileAsync(
-      "docker",
-      ["container", "inspect", "--format", "{{.State.Running}}", name],
-      { timeout: 15000, env: { PATH: process.env.PATH } },
-    ).then(
-      (result) => result.stdout.trim(),
-      () => null,
-    );
-    assert.notEqual(inspection, CONTAINER_RUNNING, "Sandbox cleanup failed");
-  });
-}
+type DockerRunner = (args: string[]) => Promise<string>;
 
-async function removeDependencyVolume(name: string): Promise<void> {
-  await execFileAsync("docker", ["volume", "rm", "--force", name], {
-    timeout: 15000,
-    env: { PATH: process.env.PATH },
-  }).catch(async () => {
-    const exists = await execFileAsync("docker", ["volume", "inspect", name], {
+const runDocker: DockerRunner = async (args) =>
+  (
+    await execFileAsync("docker", args, {
       timeout: 15000,
       env: { PATH: process.env.PATH },
-    }).then(
-      () => true,
-      () => false,
+    })
+  ).stdout;
+
+const CLEANUP_REJECTED = "rejected";
+
+/** Confirm absence with the daemon, even when removal reports success. */
+export class DockerSandboxCleanup {
+  constructor(private readonly run: DockerRunner = runDocker) {}
+
+  async execute(
+    containerName: string,
+    preparationName: string,
+    volumeName: string,
+  ): Promise<void> {
+    const containers = await Promise.allSettled([
+      this.removeContainer(containerName),
+      this.removeContainer(preparationName),
+    ]);
+    const volume = await Promise.allSettled([this.removeVolume(volumeName)]);
+    const failures = [...containers, ...volume].flatMap((result) =>
+      result.status === CLEANUP_REJECTED ? [result.reason] : [],
     );
-    assert.equal(exists, false, "Sandbox dependency volume cleanup failed");
-  });
+    if (failures.length > 0)
+      throw new AggregateError(
+        failures,
+        "Sandbox cleanup could not be verified",
+      );
+  }
+
+  private async removeContainer(name: string): Promise<void> {
+    await this.removeAndVerifyAbsent(
+      ["rm", "--force", name],
+      ["ps", "--all", "--format", "{{.Names}}", "--filter", "name=" + name],
+      name,
+    );
+  }
+
+  private async removeVolume(name: string): Promise<void> {
+    await this.removeAndVerifyAbsent(
+      ["volume", "rm", "--force", name],
+      ["volume", "ls", "--format", "{{.Name}}", "--filter", "name=" + name],
+      name,
+    );
+  }
+
+  private async removeAndVerifyAbsent(
+    removeArgs: string[],
+    listArgs: string[],
+    name: string,
+  ): Promise<void> {
+    // A missing resource is normal after --rm; an unavailable daemon is not.
+    await this.run(removeArgs).catch(() => undefined);
+    const names = await this.run(listArgs);
+    assert.ok(
+      !names.split("\n").some((entry) => entry.trim() === name),
+      "Sandbox resource still exists: " + name,
+    );
+  }
 }
 
 export const spawnSandboxShell: ShellRunner = async (command, options) => {
@@ -342,11 +375,11 @@ export const spawnSandboxShell: ShellRunner = async (command, options) => {
       // Docker CLI termination does not guarantee container termination.
       // Both containers have deterministic names so they can be removed
       // even if Docker never writes a cidfile.
-      await Promise.all([
-        removeSandboxContainer(containerName),
-        removeSandboxContainer(preparationName),
-      ]);
-      await removeDependencyVolume(volumeName);
+      await new DockerSandboxCleanup().execute(
+        containerName,
+        preparationName,
+        volumeName,
+      );
     } finally {
       await log.close();
       await rm(controlDir, { recursive: true, force: true });

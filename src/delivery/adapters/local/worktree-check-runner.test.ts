@@ -14,6 +14,7 @@ import { promisify } from "node:util";
 import { after, describe, it } from "node:test";
 import {
   checkEnvironment,
+  DockerSandboxCleanup,
   execGit,
   spawnShell,
   spawnSandboxShell,
@@ -262,6 +263,71 @@ describe("spawnShell", () => {
 
     assert.deepEqual(exit, { exitCode: null });
     assert.ok(Date.now() - started < 5000);
+  });
+});
+
+describe("DockerSandboxCleanup", () => {
+  const names = ["air-check-one", "air-check-prep", "air-check-deps"] as const;
+
+  it("accepts absent resources only after verification", async () => {
+    const calls: string[][] = [];
+    const cleanup = new DockerSandboxCleanup(async (args) => {
+      calls.push(args);
+      if (args.includes("rm")) throw new Error("already absent");
+      return "";
+    });
+
+    await cleanup.execute(...names);
+
+    assert.equal(calls.length, 6);
+    assert.equal(calls.filter((args) => args[0] === "ps").length, 2);
+    assert.ok(calls.some((args) => args[0] === "volume" && args[1] === "ls"));
+  });
+
+  it("rejects daemon failure and still attempts volume cleanup", async () => {
+    const calls: string[][] = [];
+    const cleanup = new DockerSandboxCleanup(async (args) => {
+      calls.push(args);
+      throw new Error("daemon unavailable");
+    });
+
+    await assert.rejects(cleanup.execute(...names), {
+      name: "AggregateError",
+      message: "Sandbox cleanup could not be verified",
+    });
+    assert.equal(calls.length, 6);
+    assert.ok(calls.some((args) => args[0] === "volume" && args[1] === "ls"));
+  });
+
+  it("rejects a container left after removal", async () => {
+    const cleanup = new DockerSandboxCleanup(async (args) =>
+      args[0] === "ps" && args.includes("name=" + names[0]) ? names[0] : "",
+    );
+
+    await assert.rejects(
+      cleanup.execute(...names),
+      /cleanup could not be verified/,
+    );
+  });
+
+  it("rejects a volume left after removal", async () => {
+    const cleanup = new DockerSandboxCleanup(async (args) =>
+      args[0] === "volume" && args[1] === "ls" ? names[2] : "",
+    );
+
+    await assert.rejects(
+      cleanup.execute(...names),
+      /cleanup could not be verified/,
+    );
+  });
+
+  it("distinguishes similarly named resources", async () => {
+    const cleanup = new DockerSandboxCleanup(async (args) => {
+      const filter = args.at(-1) ?? "";
+      return filter.startsWith("name=") ? filter.slice(5) + "-other" : "";
+    });
+
+    await cleanup.execute(...names);
   });
 });
 
