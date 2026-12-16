@@ -58,14 +58,8 @@ class Fixture {
     this.head = await this.commit("change");
     this.remoteHead = this.base;
     await this.publish(this.base);
-    await this.git([
-      "-C",
-      this.source,
-      "bundle",
-      "create",
-      this.bundle,
-      "--all",
-    ]);
+    const bundle = this.bundle;
+    await this.git(["-C", this.source, "bundle", "create", bundle, "--all"]);
   }
 
   async git(args: string[]) {
@@ -91,6 +85,14 @@ class Fixture {
     await this.git(["-C", this.source, "push", this.remote, `${sha}:${Ref}`]);
   }
 
+  async objectType(repo: string, sha: string) {
+    return this.git(["--git-dir", repo, "cat-file", "-t", sha]);
+  }
+
+  async localConfig(repo: string) {
+    return this.git(["--git-dir", repo, "config", "--local", "--list"]);
+  }
+
   proposal() {
     return {
       repositoryId: 42,
@@ -112,13 +114,16 @@ class Fixture {
 
   private payload(path: string): unknown {
     const repo = "/repos/example/project";
-    if (path === repo)
-      return { id: this.remoteIds.shift(), full_name: "example/project" };
-    if (path === repo + "/git/ref/heads/air%2Fissue-12")
+    if (path === repo) {
+      const id = this.remoteIds.shift();
+      return { id, full_name: "example/project" };
+    }
+    if (path === repo + "/git/ref/heads/air%2Fissue-12") {
       return {
         ref: this.apiRef,
         object: { sha: this.remoteHead, type: "commit" },
       };
+    }
     throw new Error("Unexpected endpoint");
   }
 
@@ -150,8 +155,9 @@ class Fixture {
     const local = args
       .filter((arg) => !arg.startsWith("--config-env="))
       .map((arg) => {
-        if (arg === "protocol.https.allow=always")
+        if (arg === "protocol.https.allow=always") {
           return "protocol.file.allow=always";
+        }
         if (arg === Remote) return this.remote;
         return arg;
       });
@@ -190,26 +196,10 @@ describe("GitHubFreshSeedSessionFactory", () => {
     withFixture(async (f) => {
       const session = await f.factory().open(f.bundle, f.proposal());
       try {
-        assert.equal(
-          await f.git([
-            "--git-dir",
-            session.repository,
-            "cat-file",
-            "-t",
-            f.base,
-          ]),
-          "commit",
-        );
-        await assert.rejects(
-          f.git(["--git-dir", session.repository, "cat-file", "-t", f.head]),
-        );
-        const config = await f.git([
-          "--git-dir",
-          session.repository,
-          "config",
-          "--local",
-          "--list",
-        ]);
+        const repo = session.repository;
+        assert.equal(await f.objectType(repo, f.base), "commit");
+        await assert.rejects(f.objectType(repo, f.head));
+        const config = await f.localConfig(repo);
         assert.equal(config.includes(Token), false);
         assert.equal(config.includes(Remote), false);
         assert.equal(f.fetched, 1);
@@ -235,16 +225,8 @@ describe("GitHubFreshSeedSessionFactory", () => {
         assert.equal(f.fetched, 2);
         assert.equal((await readdir(f.staging)).length, 2);
         await first.dispose();
-        assert.equal(
-          await f.git([
-            "--git-dir",
-            second.repository,
-            "cat-file",
-            "-t",
-            f.base,
-          ]),
-          "commit",
-        );
+        const type = await f.objectType(second.repository, f.base);
+        assert.equal(type, "commit");
       } finally {
         await Promise.all([first.dispose(), second.dispose()]);
       }
@@ -296,9 +278,8 @@ describe("GitHubFreshSeedSessionFactory", () => {
 
   it("rejects untrusted root and proposal without a fetch", async () =>
     withFixture(async (f) => {
-      await assert.rejects(
-        f.factory().open(f.bundle, { ...f.proposal(), ref: "refs/heads/main" }),
-      );
+      const invalid = { ...f.proposal(), ref: "refs/heads/main" };
+      await assert.rejects(f.factory().open(f.bundle, invalid));
       await chmod(f.staging, 0o755);
       await assert.rejects(f.factory().open(f.bundle, f.proposal()));
       assert.deepEqual(await readdir(f.staging), []);
