@@ -7,7 +7,7 @@
 
 # Base image pinned by digest (ADR-0010); Dependabot bumps it. Keep the
 # Node major in step with .nvmrc.
-FROM node:25-bookworm-slim@sha256:81db02c4b671288a03915da9534dbd54f96d0e7c24d80ccc54f5b36b2e684370
+FROM node:26-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f
 
 # Pinned for reproducible runs; keep in step with compose.yaml.
 ARG CLAUDE_CODE_VERSION=2.1.318
