@@ -128,9 +128,41 @@ remote ref without requiring the proposed local commit to exist on GitHub.
 The broker refreshes evidence after local validation and before dispatching
 publication. Expiry is checked at that boundary, not guaranteed throughout
 an external Git operation. This change does not activate the runtime or
-provide an authenticated operator issuance CLI. Per-request isolation,
+at that stage provide an authenticated operator issuance CLI. Per-request isolation,
 history-wide protected-path checks and credential removal remain tracked in
 #111.
+
+### Operator-only approval issuance
+
+The separate trusted command `push-approval-cli` writes the existing signed
+approval format only after an explicit human review of the exact new commit.
+It is not part of the agent CLI or runtime and is not exposed as a package bin.
+Run it from a trusted AIR installation, never from the agent's checkout.
+The operator process must have an independently configured private environment:
+`AIR_REPOSITORY`, `AIR_PUSH_REPOSITORY_ID`, `AIR_PUSH_OPERATOR_ID`,
+`AIR_PUSH_AGENT_ID` (immutable numeric IDs), the operator's
+`AIR_GITHUB_TOKEN`, `AIR_OPERATOR_SIGNING_KEY`, `AIR_OPERATOR_PUBLIC_KEY`,
+and `AIR_PUSH_APPROVAL_DIR` (existing private absolute directory).
+It does not load a repository-controlled environment file.
+
+After examining the exact proposed commit in a trusted reviewing environment,
+the operator runs the installed AIR build's command with the issue number and
+both full commit SHAs:
+
+```sh
+node dist/src/delivery/composition/push-approval-cli.js 12 <old-sha> <reviewed-sha> --confirm-reviewed
+```
+
+Replace the placeholder SHAs with real 40-character lowercase hexadecimal
+commit IDs. The command verifies the configured repository ID, authenticated
+operator ID, current repository write/admin permission, open non-PR issue,
+canonical issue branch and exact remote HEAD. The operator and agent IDs must
+be distinct. Unavailable or mismatched evidence prevents writing; the
+signature expires after five minutes. The approval is not a push, and does
+not itself prove review, ancestry or protected-path safety. Only use this
+command after actual review of the commit; the quarantine broker separately
+verifies the complete history and atomically guards the remote ref. No
+consumer runtime or agent permissions are changed by this issuance slice.
 
 ### History-wide protected path validation
 
@@ -179,7 +211,7 @@ separate concerns.
 
 This changes the local quarantine broker only. It does not activate the
 legacy socket/runtime composition, provide the trusted mirror refresh or
-authenticated operator issuance workflow, or remove agent write credentials.
+authenticated operator issuance workflow at that stage, or remove agent write credentials.
 
 ### Planned steps (separate changes)
 
