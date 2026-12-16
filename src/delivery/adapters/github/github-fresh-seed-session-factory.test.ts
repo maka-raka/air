@@ -143,7 +143,10 @@ class Fixture {
       "Authorization: Basic " +
         Buffer.from("x-access-token:" + Token).toString("base64"),
     );
-    assert.equal(args.some((arg) => arg.includes(Token)), false);
+    assert.equal(
+      args.some((arg) => arg.includes(Token)),
+      false,
+    );
     assert.ok(args.includes("http.followRedirects=false"));
     assert.ok(args.includes("http.sslVerify=true"));
     assert.ok(args.includes("credential.helper="));
