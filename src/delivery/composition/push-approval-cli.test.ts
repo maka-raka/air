@@ -44,7 +44,8 @@ class Remote {
 
   private payload(path: string): unknown {
     const base = "/repos/example/project";
-    if (path === "/user") return { id: this.viewers.shift(), login: "operator" };
+    if (path === "/user")
+      return { id: this.viewers.shift(), login: "operator" };
     if (path === base)
       return { id: this.repositoryIds.shift(), full_name: "example/project" };
     if (path === base + "/collaborators/operator/permission")
