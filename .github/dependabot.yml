@@ -10,9 +10,14 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    # Upgrade TypeScript majors explicitly alongside compatible ESLint tooling.
+    ignore:
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
     groups:
       dev-tooling:
         dependency-type: development
+        update-types: [minor, patch]
   - package-ecosystem: docker
     directories: ["/", "/docker/agent"]
     schedule:
