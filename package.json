@@ -30,11 +30,11 @@
   },
   "devDependencies": {
     "typescript": "^5.9.3",
-    "@types/node": "^26.6.11",
-    "eslint": "^10.16.0",
-    "@typescript-eslint/parser": "^8.74.0",
+    "@types/node": "^26.6.12",
+    "eslint": "^10.17.0",
+    "@typescript-eslint/parser": "^8.75.0",
     "prettier": "^3.10.2",
-    "dependency-cruiser": "^18.9.0",
+    "dependency-cruiser": "^18.9.1",
     "fast-check": "^4.11.0"
   },
   "dependencies": {
