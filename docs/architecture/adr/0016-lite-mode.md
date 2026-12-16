@@ -213,6 +213,35 @@ This changes the local quarantine broker only. It does not activate the
 legacy socket/runtime composition, provide the trusted mirror refresh or
 authenticated operator issuance workflow at that stage, or remove agent write credentials.
 
+### Fresh trusted seed from GitHub
+
+Instead of a shared mutable mirror, a trusted adapter can allocate a private,
+disposable bare seed for each independently authorized request under the same
+operator-owned staging root. It binds the configured immutable repository ID
+to the fixed GitHub owner/repository and canonical issue ref. It verifies
+repository identity and the expected HEAD through REST before and after
+fetching only that ref over HTTPS, then checks the fetched ref's exact SHA.
+The existing quarantine factory copies the expected commit into its own fresh
+object database and verifies the seed is bare and complete. The seed is
+removed before the quarantine is returned; a failed fetch or cleanup denies
+the request and attempts to remove both temporary resources.
+
+The Git child has a minimal environment, disabled hooks, templates,
+credential helpers, redirects and other protocols, verified TLS, object
+checking, and a repository-scoped authorization header passed via the child
+environment only for the fetch. The trusted deployment must provision an
+actual read-only repository-scoped token, a trusted executable path, and a
+private root whose ancestors and processes are inaccessible to the agent.
+The adapter does not infer token permissions from its spelling.
+
+This is a refresh and quarantine adapter, not runtime activation; the broker
+must still independently authorize every request and recheck the exact lease
+immediately before publication. The fresh-seed approach fetches the selected
+branch's history on every request; deployment must configure disk quotas,
+concurrency limits and orphan cleanup. Real Git tests simulate the remote
+locally, including concurrent refreshes and intervening branch updates;
+a live GitHub consumer run remains required.
+
 ### Planned steps (separate changes)
 
 1. Run `air-check` from the operator's poller when a delivery's pull request has a new head, so nobody has to start it.
