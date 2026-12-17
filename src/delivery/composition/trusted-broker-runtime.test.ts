@@ -286,19 +286,15 @@ describe("TrustedBrokerRuntime", () => {
         { socketDirectory, ingressDirectory, repositoryId: 42 },
         f.runtime(),
       );
-      const input = f.input();
-      const bundle = await readFile(input.bundlePath);
+      const { proposal, bundlePath } = f.input();
+      const bundle = await readFile(bundlePath);
       await server.start();
       try {
-        const denied = await upload(server.socketPath, input.proposal, bundle);
+        const denied = await upload(server.socketPath, proposal, bundle);
         assert.equal(denied, 403);
         assert.equal(f.minted, 0);
         await f.approve();
-        const published = await upload(
-          server.socketPath,
-          input.proposal,
-          bundle,
-        );
+        const published = await upload(server.socketPath, proposal, bundle);
         assert.equal(published, 204);
         assert.equal(f.minted, 1);
         assert.equal(await f.remoteHead(), f.head);
@@ -308,7 +304,6 @@ describe("TrustedBrokerRuntime", () => {
         await server.stop();
       }
     }));
-
 
   it("rejects invalid privileged configuration before use", async () =>
     withFixture(async (f) => {
