@@ -29,6 +29,8 @@ describe("trusted agent command configuration", () => {
     "AIR_GITHUB_TOKEN",
     "AIR_OPERATOR_SIGNING_KEY",
     "AIR_GITHUB_APP_PRIVATE_KEY_PEM",
+    "AIR_CHECKOUT_APP_PRIVATE_KEY_PEM",
+    "AIR_AGENT_CHECKOUT_TOKEN",
     "AIR_PUSH_READ_TOKEN",
     "AIR_DEMO",
   ])

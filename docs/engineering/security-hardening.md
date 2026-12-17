@@ -43,6 +43,16 @@ Give every account two-factor authentication. Grant **Triage** to nobody you do 
 | `AIR_AGENT_TOKEN` | Issues: read and write · Pull requests: read and write · Contents: read and write · Commit statuses: read · Checks: read · Metadata: read · **no Workflows, no Administration** |
 | `AIR_DEPLOY_TOKEN` | Issues: read and write · Pull requests: read · Contents: read · Deployments: read · Metadata: read |
 
+**Checkout migration (#124):** the new trusted checkout issuer requests and
+verifies a repository-scoped Contents: read GitHub App token. It is not yet
+wired into the default agent container. The token table above still describes
+the legacy runtime and does **not** satisfy the P0 no-agent-write boundary.
+Configure a separate read-only App for the checkout provisioner; never put
+`AIR_CHECKOUT_APP_PRIVATE_KEY_PEM` in an agent or shared environment. See
+[Verified read-only checkout credentials](docker.md#verified-read-only-checkout-credentials-124).
+Do not claim the boundary is complete until the legacy credential has been
+removed from the agent and a consumer repository live test passes.
+
 If a token cannot read check runs, `advance review` fails closed with `precondition-failed`; confirm this on the first live run.
 
 ## 3. Branch and workflow protection

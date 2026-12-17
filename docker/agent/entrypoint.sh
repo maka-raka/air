@@ -32,10 +32,16 @@ for name in \
   AIR_GITHUB_APP_PRIVATE_KEY \
   AIR_GITHUB_APP_PRIVATE_KEY_PEM \
   AIR_GITHUB_APP_INSTALLATION_TOKEN \
+  AIR_CHECKOUT_APP_PRIVATE_KEY_PEM \
   GITHUB_APP_PRIVATE_KEY \
   GH_APP_PRIVATE_KEY; do
   [[ -z "${!name:-}" ]] || fail "privileged credential $name must not enter the agent container"
 done
+
+# The verified checkout issuer is not yet wired into the agent runtime.
+# Refuse partial migration instead of quietly using the legacy write token.
+[[ -z "${AIR_AGENT_CHECKOUT_TOKEN:-}" ]] ||
+  fail "AIR_AGENT_CHECKOUT_TOKEN requires the broker-only checkout runtime"
 
 # Opt-in broker transport must never silently fall back to a missing socket.
 if [[ -n "${AIR_PUSH_SOCKET:-}${AIR_PUSH_REPOSITORY_ID:-}" ]]; then

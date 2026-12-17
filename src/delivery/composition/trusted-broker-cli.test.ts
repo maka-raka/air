@@ -91,6 +91,21 @@ describe("readTrustedBrokerConfig", () => {
     );
   });
 
+  for (const name of [
+    "AIR_CHECKOUT_APP_PRIVATE_KEY_PEM",
+    "AIR_AGENT_CHECKOUT_TOKEN",
+  ])
+    it(`refuses checkout credential ${name}`, () => {
+      assert.throws(
+        () =>
+          readTrustedBrokerConfig({
+            ...environment(tmpdir()),
+            [name]: "fixture",
+          }),
+        /Broker must not hold/,
+      );
+    });
+
   it("rejects relative and noncanonical paths", () => {
     for (const value of ["socket", "/tmp/../socket"])
       assert.throws(

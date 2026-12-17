@@ -17,24 +17,29 @@ export type GitHubAppCredentials = Readonly<{
 }>;
 
 const Permission = { Write: "write", Read: "read" } as const;
+type ContentsPermission = (typeof Permission)[keyof typeof Permission];
 const PermissionName = { Contents: "contents", Metadata: "metadata" } as const;
 const Http = { Post: "POST" } as const;
 const MIN_VALIDITY_MS = 30_000;
+const CHECKOUT_MAX_VALIDITY_MS = 61 * 60_000;
+const UnsafeCheckoutToken = /[^\x21-\x7e]/;
+const MAX_CHECKOUT_TOKEN_LENGTH = 16_384;
 
 function base64url(value: string): string {
   return Buffer.from(value).toString("base64url");
 }
 
-/**
- * Runs only in the privileged broker. The App private key and minted
- * installation token must never be passed into the agent process.
- */
-export class GitHubAppInstallationTokenIssuer implements GitHubAppTokenIssuer {
+/** Internal trusted transport; callers select a fixed profile, not user input. */
+class ScopedInstallationTokenIssuer {
   private readonly request: HttpRequest;
   private readonly now: () => number;
   private readonly apiUrl: string;
 
-  constructor(private readonly credentials: GitHubAppCredentials) {
+  constructor(
+    private readonly credentials: GitHubAppCredentials,
+    private readonly contentsPermission: ContentsPermission,
+    private readonly maxValidityMs?: number,
+  ) {
     const { appId, installationId, repositoryId, privateKeyPem } = credentials;
     if (!Number.isSafeInteger(appId) || appId <= 0) {
       throw new Error("Invalid GitHub App ID");
@@ -76,9 +81,8 @@ export class GitHubAppInstallationTokenIssuer implements GitHubAppTokenIssuer {
     ).toString("base64url");
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 15_000);
-    let response;
     try {
-      response = await this.request(
+      const response = await this.request(
         `${this.apiUrl}/app/installations/${this.credentials.installationId}/access_tokens`,
         {
           method: Http.Post,
@@ -90,16 +94,22 @@ export class GitHubAppInstallationTokenIssuer implements GitHubAppTokenIssuer {
           },
           body: JSON.stringify({
             repository_ids: [repositoryId],
-            permissions: { contents: Permission.Write },
+            permissions: { contents: this.contentsPermission },
           }),
           signal: controller.signal,
         },
       );
+      if (!response.ok) return null;
+      return this.validate(repositoryId, await response.json());
     } finally {
       clearTimeout(timeout);
     }
-    if (!response.ok) return null;
-    const payload: unknown = await response.json();
+  }
+
+  private validate(
+    repositoryId: number,
+    payload: unknown,
+  ): InstallationToken | null {
     if (!object(payload)) return null;
     if (typeof payload.token !== "string" || !payload.token.trim()) {
       return null;
@@ -107,21 +117,77 @@ export class GitHubAppInstallationTokenIssuer implements GitHubAppTokenIssuer {
     if (typeof payload.expires_at !== "string") return null;
     const expiresAt = Date.parse(payload.expires_at);
     if (!Number.isFinite(expiresAt)) return null;
-    if (expiresAt <= this.now() + MIN_VALIDITY_MS) return null;
+    const remaining = expiresAt - this.now();
+    if (remaining <= MIN_VALIDITY_MS || !Number.isFinite(remaining))
+      return null;
+    if (this.maxValidityMs !== undefined && remaining > this.maxValidityMs)
+      return null;
     if (!Array.isArray(payload.repositories)) return null;
     if (payload.repositories.length !== 1) return null;
     const repository: unknown = payload.repositories[0];
     if (!object(repository) || repository.id !== repositoryId) return null;
     if (!object(payload.permissions)) return null;
-    if (payload.permissions.contents !== Permission.Write) return null;
+    if (payload.permissions.contents !== this.contentsPermission) return null;
     if (!this.isScopedPermission(payload.permissions)) return null;
     return { token: payload.token, repositoryId, expiresAt };
   }
 
   private isScopedPermission(permissions: Record<string, unknown>): boolean {
     return Object.entries(permissions).every(([name, value]) => {
-      if (name === PermissionName.Contents) return value === Permission.Write;
+      if (name === PermissionName.Contents)
+        return value === this.contentsPermission;
       return name === PermissionName.Metadata && value === Permission.Read;
     });
+  }
+}
+
+/** Publisher-only profile. Never return this credential to the agent. */
+export class GitHubAppInstallationTokenIssuer implements GitHubAppTokenIssuer {
+  private readonly issuer: ScopedInstallationTokenIssuer;
+
+  constructor(credentials: GitHubAppCredentials) {
+    this.issuer = new ScopedInstallationTokenIssuer(
+      credentials,
+      Permission.Write,
+    );
+  }
+
+  issue(repositoryId: number): Promise<InstallationToken | null> {
+    return this.issuer.issue(repositoryId);
+  }
+}
+
+export type CheckoutCredential = InstallationToken;
+
+/** Trusted issuer with a distinct, immutable read-only profile and method.
+ * The App private key stays outside the agent; only a verified checkout
+ * credential may cross the boundary. The extra minute tolerates clock skew. */
+export class GitHubAppCheckoutTokenIssuer {
+  private readonly issuer: ScopedInstallationTokenIssuer;
+
+  constructor(credentials: GitHubAppCredentials) {
+    this.issuer = new ScopedInstallationTokenIssuer(
+      credentials,
+      Permission.Read,
+      CHECKOUT_MAX_VALIDITY_MS,
+    );
+  }
+
+  async issueCheckout(
+    repositoryId: number,
+  ): Promise<CheckoutCredential | null> {
+    try {
+      const credential = await this.issuer.issue(repositoryId);
+      if (!credential) return null;
+      if (
+        UnsafeCheckoutToken.test(credential.token) ||
+        credential.token.length > MAX_CHECKOUT_TOKEN_LENGTH
+      )
+        return null;
+      return Object.freeze(credential);
+    } catch {
+      // Never forward a token, key or upstream exception to the caller.
+      return null;
+    }
   }
 }
