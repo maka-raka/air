@@ -9,18 +9,11 @@ import { isAbsolute, join } from "node:path";
 import { StatusCodes } from "http-status-codes";
 import {
   IngressResult,
-  MaxPushBundleBytes,
   TrustedBundleIngress,
   type BundlePublicationPort,
 } from "../adapters/local/trusted-bundle-ingress.js";
+import { PushBundleProtocol } from "../adapters/local/push-bundle-protocol.js";
 
-const Protocol = {
-  Method: "POST",
-  Path: "/v1/push",
-  MediaType: "application/octet-stream",
-  MetadataHeader: "x-air-proposal",
-} as const;
-const MaxMetadataBytes = 2048;
 const PrivateDirectory = 0o700;
 const PrivateSocket = 0o600;
 const PermissionMask = 0o777;
@@ -132,18 +125,19 @@ export class TrustedBundlePushSocketServer {
   }
 
   private async dispatch(request: IncomingMessage): Promise<number> {
-    if (request.method !== Protocol.Method)
+    if (request.method !== PushBundleProtocol.Method)
       return StatusCodes.METHOD_NOT_ALLOWED;
-    if (request.url !== Protocol.Path) return StatusCodes.NOT_FOUND;
+    if (request.url !== PushBundleProtocol.Path) return StatusCodes.NOT_FOUND;
     if (request.headersDistinct["transfer-encoding"])
       return StatusCodes.BAD_REQUEST;
-    if (this.header(request, "content-type") !== Protocol.MediaType)
+    if (this.header(request, "content-type") !== PushBundleProtocol.MediaType)
       return StatusCodes.UNSUPPORTED_MEDIA_TYPE;
     const sizeText = this.header(request, "content-length");
     if (!sizeText || !/^[1-9][0-9]*$/.test(sizeText))
       return StatusCodes.BAD_REQUEST;
     const size = Number(sizeText);
-    if (size > MaxPushBundleBytes) return StatusCodes.REQUEST_TOO_LONG;
+    if (size > PushBundleProtocol.MaxBundleBytes)
+      return StatusCodes.REQUEST_TOO_LONG;
     const metadata = this.metadata(request);
     if (!metadata) return StatusCodes.BAD_REQUEST;
     const result = await this.ingress.submit(metadata, size, request);
@@ -151,8 +145,10 @@ export class TrustedBundlePushSocketServer {
   }
 
   private metadata(request: IncomingMessage): unknown {
-    const header = this.header(request, Protocol.MetadataHeader);
-    if (!header || Buffer.byteLength(header) > MaxMetadataBytes) return null;
+    const header = this.header(request, PushBundleProtocol.MetadataHeader);
+    if (!header) return null;
+    if (Buffer.byteLength(header) > PushBundleProtocol.MaxMetadataBytes)
+      return null;
     try {
       return JSON.parse(header) as unknown;
     } catch {
