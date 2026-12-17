@@ -183,6 +183,40 @@ verified read-only checkout credential, issue-specific socket mounting,
 PR creation, migration of the agent entrypoint and a live consumer
 repository test are still required before closing #124.
 
+### Verified read-only checkout credentials (#124)
+
+The trusted checkout credential runtime is a separate, in-memory provisioning
+component. It does not load environment files, start containers, write token
+files, or accept permissions/repository IDs from the agent. Configure a
+dedicated checkout GitHub App (Contents: read; Metadata: read) and install it
+only on the target repository. Keep its private key outside the agent, poller,
+push broker, command broker, and launcher.
+
+| Trusted provisioner variable | Purpose |
+| --- | --- |
+| `AIR_CHECKOUT_REPOSITORY_ID` | Exact immutable numeric repository ID |
+| `AIR_CHECKOUT_APP_ID` | Dedicated checkout App ID |
+| `AIR_CHECKOUT_APP_INSTALLATION_ID` | Checkout App installation ID |
+| `AIR_CHECKOUT_APP_PRIVATE_KEY_PEM` | Checkout App private key, provisioner only |
+
+`TrustedCheckoutCredentialRuntime` requests a single repository's
+`contents: read` installation token. It verifies GitHub's issuance response
+before returning the credential: exactly one matching numeric repository ID,
+only Contents: read (plus implicit Metadata: read), a nonempty safe opaque
+token, and expiry between 30 seconds and one hour plus one minute of clock
+skew. Missing evidence, broader permissions, malformed data, and transport
+failure return no credential. The publisher uses a separate fixed
+Contents: write profile; the checkout path never calls that profile.
+
+The provisioner returns the verified credential in memory for a later trusted
+launcher integration; it has no CLI that prints tokens. Do not put its key in
+`.env.air` or `.env.air.agent`. Legacy containers explicitly refuse
+`AIR_AGENT_CHECKOUT_TOKEN` until the broker-only checkout runtime is wired,
+so partial configuration cannot be mistaken for migration. The production
+agent still uses its legacy token and signing key until that next deployment
+slice. No live installation token has been issued or direct push denied in
+this test suite.
+
 ## 4. Automatic agent runs
 
 The poller can request an agent run when an approver's command makes a phase ready, and a separate `air-launcher` process starts it ([ADR-0011](../architecture/adr/0011-agent-execution.md) §3–4).
