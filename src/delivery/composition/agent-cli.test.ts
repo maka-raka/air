@@ -189,7 +189,7 @@ describe("agent CLI composition", () => {
       executeAgentInvocation(services, invocation),
     );
     assert.equal(await broker.execute(["start", "43"]), null);
-    assert.deepEqual(github.comments, []);
+    assert.equal(github.comments.length, 0);
     assert.deepEqual(await broker.execute(["start", "42"]), {
       text: "ok: air:requirements:working",
       exitCode: 0,
