@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { DockerAgentRuntime } from "./docker-agent-runtime.js";
+import {
+  DockerAgentInventory,
+  DockerAgentRuntime,
+} from "./docker-agent-runtime.js";
 import type { CommandRunner } from "./docker-agent-runtime.js";
 import { DeliveryPhase } from "../../domain/state-machine.js";
 
@@ -241,5 +244,36 @@ describe("DockerAgentRuntime watchdog (ADR-0011 §7)", () => {
       }),
       /Invalid run/,
     );
+  });
+});
+
+describe("broker-only inventory isolation", () => {
+  it("never recovers a broker-only run using legacy credentials", async () => {
+    const { runner, calls } = recording(
+      [
+        "legacy\t7\tExited (1) now\t\t",
+        "isolated\t7\tExited (1) now\t\t42",
+        "other\t7\tExited (1) now\t\t43",
+      ].join("\n"),
+    );
+    const legacy = new DockerAgentRuntime(options, runner);
+    const scoped = new DockerAgentInventory("docker", runner, 42);
+
+    assert.deepEqual(await legacy.exited(), [
+      { name: "legacy", issue: 7, exitCode: 1 },
+    ]);
+    assert.deepEqual(await scoped.exited(), [
+      { name: "isolated", issue: 7, exitCode: 1 },
+    ]);
+    assert.ok(calls[1]?.args.includes("label=air.agent.broker-repository=42"));
+  });
+
+  it("does not confuse finisher labels between repository scopes", async () => {
+    const { runner } = recording("legacy\t\nscoped\t42\nother\t43\n");
+    const legacy = new DockerAgentRuntime(options, runner);
+    const scoped = new DockerAgentInventory("docker", runner, 42);
+
+    assert.deepEqual(await legacy.finishers(), ["legacy"]);
+    assert.deepEqual(await scoped.finishers(), ["scoped"]);
   });
 });

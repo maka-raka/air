@@ -60,17 +60,50 @@ if [[ "$auth_mode" == broker-only ]]; then
   done
   [[ "$AIR_PUSH_SOCKET" != "$AIR_AGENT_COMMAND_SOCKET" ]] ||
     fail "broker sockets must be distinct"
-  # Verify the mounted listeners are reachable before touching the checkout.
-  node -e '
-    const net = require("node:net");
-    for (const path of process.argv.slice(1)) {
-      const socket = net.createConnection(path);
-      socket.setTimeout(5000, () => socket.destroy(new Error("timeout")));
-      socket.once("connect", () => socket.end());
-      socket.once("error", () => { process.exitCode = 1; });
-    }
-  ' "$AIR_PUSH_SOCKET" "$AIR_AGENT_COMMAND_SOCKET" ||
-    fail "broker socket unavailable"
+  # Verify the actual mounted listeners, including the single-issue binding.
+  # A socket can be replaced between the host preflight and the bind mount.
+  timeout 8s node -e '
+    const http = require("node:http");
+    const [push, command, repoText, issueText] = process.argv.slice(1);
+    const repositoryId = Number(repoText), issue = Number(issueText);
+    if (!Number.isSafeInteger(repositoryId) || repositoryId <= 0 ||
+        !Number.isSafeInteger(issue) || issue <= 0) process.exit(1);
+    const verify = (socketPath, expected) => new Promise((resolve, reject) => {
+      const request = http.get({socketPath, path: "/v1/identity"}, response => {
+        if (response.statusCode !== 200) {
+          response.destroy();
+          reject(new Error("identity unavailable"));
+          return;
+        }
+        const chunks = [];
+        let size = 0;
+        response.on("data", chunk => {
+          size += chunk.length;
+          if (size > 256) {
+            response.destroy();
+            reject(new Error("identity too large"));
+          } else chunks.push(chunk);
+        });
+        response.once("error", reject);
+        response.once("end", () => {
+          try {
+            const value = JSON.parse(Buffer.concat(chunks).toString());
+            if (!response.complete || !value || Array.isArray(value) ||
+                Object.keys(value).length !== Object.keys(expected).length ||
+                !Object.entries(expected).every(([key, field]) => value[key] === field))
+              throw new Error("identity mismatch");
+            resolve();
+          } catch { reject(new Error("identity mismatch")); }
+        });
+      });
+      request.once("error", reject);
+    });
+    Promise.all([
+      verify(push, {kind: "push", repositoryId}),
+      verify(command, {kind: "command", repositoryId, issue})
+    ]).catch(() => { process.exitCode = 1; });
+  ' "$AIR_PUSH_SOCKET" "$AIR_AGENT_COMMAND_SOCKET" "$AIR_PUSH_REPOSITORY_ID" "$issue" ||
+    fail "broker socket identity unavailable or mismatched"
 else
   [[ -z "${AIR_AGENT_CHECKOUT_TOKEN:-}${AIR_AGENT_CHECKOUT_EXPIRES_AT:-}" ]] ||
     fail "AIR_AGENT_CHECKOUT_TOKEN requires the broker-only checkout runtime"

@@ -83,7 +83,7 @@ docker run -d --name air-command-ci --network none --read-only --tmpfs /tmp \
     import { TrustedAgentCommandSocketServer } from "/opt/air/dist/src/delivery/composition/trusted-agent-command-socket-server.js";
     const server = new TrustedAgentCommandSocketServer("/broker/commands", {
       execute: async () => ({text: "fixture", exitCode: 0})
-    });
+    }, {kind: "command", repositoryId: 42, issue: 42});
     await server.start();
     process.once("SIGTERM", () => void server.stop());
   '
@@ -154,6 +154,10 @@ STUB
   if out=$(air-agent 42 2>&1); then exit 1; fi
   grep -q "issue branch must be provisioned" <<<"$out"
   grep -Fq "password=\$AIR_AGENT_CHECKOUT_TOKEN" /tmp/git-config
+  if out=$(air-agent 43 2>&1); then exit 1; fi
+  grep -q "broker socket identity unavailable or mismatched" <<<"$out"
+  if out=$(AIR_PUSH_REPOSITORY_ID=43 air-agent 42 2>&1); then exit 1; fi
+  grep -q "broker socket identity unavailable or mismatched" <<<"$out"
   if out=$(AIR_AGENT_TOKEN=fixture air-agent 42 2>&1); then exit 1; fi
   grep -q "broker-only mode forbids AIR_AGENT_TOKEN" <<<"$out"
   if out=$(AIR_AGENT_COMMAND_SOCKET=/run/missing.sock air-agent 42 2>&1); then exit 1; fi

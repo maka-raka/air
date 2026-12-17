@@ -1,0 +1,188 @@
+import { join, resolve } from "node:path";
+import {
+  AgentModelPolicy,
+  DispatchAgentLaunches,
+  type AgentLaunch,
+  type AgentRuntimePort,
+} from "../application/agent-launch.js";
+import { PublishAgentRuns } from "../application/agent-runs.js";
+import { RecoverDeadRuns } from "../application/recover-dead-runs.js";
+import { FileAgentLaunchQueue } from "../adapters/local/file-agent-launch-queue.js";
+import {
+  FileAgentRunsSnapshot,
+  agentRunsFile,
+} from "../adapters/local/file-agent-runs-snapshot.js";
+import {
+  TrustedCheckoutCredentialRuntime,
+  type TrustedCheckoutCredentialConfig,
+} from "./trusted-checkout-credential-runtime.js";
+import type { LauncherRound } from "./launcher.js";
+import type { AgentRunsSourcePort } from "../application/agent-runs.js";
+import type {
+  ExitedRun,
+  ExitedRunsPort,
+  RunFinisherPort,
+} from "../application/recover-dead-runs.js";
+import {
+  DockerBrokerAgentRuntime,
+  brokerAgentInventory,
+  type BrokerAgentDockerOptions,
+} from "../adapters/local/docker-broker-agent-runtime.js";
+import type { CheckoutCredential } from "../adapters/github/github-app-installation-token-issuer.js";
+
+type Inventory = Pick<AgentRuntimePort, "running"> &
+  AgentRunsSourcePort &
+  ExitedRunsPort;
+
+type Runtime = Pick<
+  DockerBrokerAgentRuntime,
+  "verifyTransport" | "startRun" | "finishRun"
+>;
+
+type Issuer = Readonly<{ issue(): Promise<CheckoutCredential | null> }>;
+
+type RunAccess = Readonly<{
+  runtime: Runtime;
+  credential: CheckoutCredential;
+}>;
+
+/** Trusted runtime implementing the existing queue and recovery ports.
+ * No legacy adapter, raw write credential, or caller-selected socket path.
+ * A single trusted dispatcher owns the queue; locking is deployment work. */
+export class TrustedBrokerQueueRuntime
+  implements
+    AgentRuntimePort,
+    AgentRunsSourcePort,
+    ExitedRunsPort,
+    RunFinisherPort
+{
+  constructor(
+    private readonly inventory: Inventory,
+    private readonly runtimeForIssue: (issue: number) => Runtime,
+    private readonly issuer: Issuer,
+    private readonly maxRunning: number,
+  ) {
+    if (!Number.isSafeInteger(maxRunning) || maxRunning <= 0)
+      throw new Error("Invalid broker-only capacity");
+  }
+
+  running(): Promise<readonly number[]> {
+    return this.inventory.running();
+  }
+
+  runs() {
+    return this.inventory.runs();
+  }
+
+  exited() {
+    return this.inventory.exited();
+  }
+
+  finishers() {
+    return this.inventory.finishers();
+  }
+
+  async start(launch: AgentLaunch, model: string | null): Promise<void> {
+    try {
+      const access = await this.access(launch.issue);
+      await access.runtime.startRun(launch, access.credential, model);
+    } catch {
+      throw new Error("Broker-only launch refused");
+    }
+  }
+
+  async finish(run: ExitedRun): Promise<void> {
+    try {
+      if (!(await this.recoverable(run))) throw new Error("Not recoverable");
+      const access = await this.access(run.issue);
+      await access.runtime.finishRun(run, access.credential);
+    } catch {
+      throw new Error("Broker-only recovery refused");
+    }
+  }
+
+  private async recoverable(run: ExitedRun): Promise<boolean> {
+    if (run.finishes !== undefined) return false;
+    if (run.exitCode === null || run.exitCode === 0) return false;
+    const [exited, finishers] = await Promise.all([
+      this.inventory.exited(),
+      this.inventory.finishers(),
+    ]);
+    if (finishers.includes(run.name)) return false;
+    return exited.some(
+      (entry) =>
+        entry.name === run.name &&
+        entry.issue === run.issue &&
+        entry.exitCode === run.exitCode &&
+        entry.finishes === undefined,
+    );
+  }
+
+  private async access(issue: number): Promise<RunAccess> {
+    if (!Number.isSafeInteger(issue) || issue <= 0)
+      throw new Error("Invalid issue");
+    const running = await this.inventory.running();
+    if (running.includes(issue)) throw new Error("Issue already running");
+    if (running.length >= this.maxRunning) throw new Error("At capacity");
+    const runtime = this.runtimeForIssue(issue);
+    await runtime.verifyTransport(issue);
+    const credential = await this.issuer.issue();
+    if (!credential) throw new Error("No verified checkout credential");
+    return { runtime, credential };
+  }
+}
+
+export type TrustedBrokerQueueConfig = Readonly<{
+  docker: Omit<BrokerAgentDockerOptions, "commandSocket">;
+  checkout: TrustedCheckoutCredentialConfig;
+  commandSocketRoot: string;
+  launchDir: string;
+  maxRunning: number;
+  models: ReadonlyMap<string, string>;
+}>;
+
+/** Composition only: do not run against a queue owned by another launcher.
+ * Activation requires exclusive queue ownership and operator-provisioned
+ * issue-specific brokers. No legacy credentials or service are selected. */
+export function composeTrustedBrokerQueue(
+  config: TrustedBrokerQueueConfig,
+): LauncherRound {
+  if (config.checkout.repositoryId !== config.docker.repositoryId)
+    throw new Error("Checkout repository mismatch");
+  if (resolve(config.commandSocketRoot) !== config.commandSocketRoot)
+    throw new Error("Noncanonical command socket root");
+  const launchDir = resolve(config.launchDir);
+  const runtime = new TrustedBrokerQueueRuntime(
+    brokerAgentInventory(config.docker),
+    (issue) =>
+      new DockerBrokerAgentRuntime({
+        ...config.docker,
+        commandSocket: join(
+          config.commandSocketRoot,
+          `issue-${issue}`,
+          "commands.sock",
+        ),
+      }),
+    new TrustedCheckoutCredentialRuntime(config.checkout),
+    config.maxRunning,
+  );
+  const dispatcher = new DispatchAgentLaunches(
+    new FileAgentLaunchQueue(launchDir),
+    runtime,
+    config.maxRunning,
+    new AgentModelPolicy(config.models),
+  );
+  const recovery = new RecoverDeadRuns(runtime, runtime);
+  const publisher = new PublishAgentRuns(
+    runtime,
+    new FileAgentRunsSnapshot(agentRunsFile(launchDir)),
+  );
+  return {
+    roundOnce: async () => {
+      const recovered = await recovery.recoverOnce();
+      const dispatched = await dispatcher.dispatchOnce();
+      await publisher.publishOnce();
+      return { dispatched, recovered };
+    },
+  };
+}

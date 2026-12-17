@@ -241,7 +241,11 @@ Supply credentials through a trusted process environment, not shell history.
 Use distinct private socket directories, trusted ancestors and matching
 mapped UIDs for the provisioner, brokers and agent. The operator must bind
 the command socket to the exact issue and both brokers to the same immutable
-repository ID. A connectivity check does not establish those identities.
+repository ID. Both listeners expose a bounded, read-only GET /v1/identity;
+the host and mounted agent reject an unexpected broker kind, repository ID
+or command issue. This is a configuration identity check, not cryptographic
+attestation; the private socket ownership and trusted ancestors remain required.
+Upgrade both brokers before starting the updated agent.
 Use separate host environments for the checkout App and the other brokers.
 
 ```bash
@@ -267,8 +271,17 @@ the entrypoint can check configuration and expiry, but only the trusted
 issuer verifies the token's scope. A detached start does not prove the
 session reached the task; inspect the container status and trusted broker
 audit. Recreate the agent after either broker restarts. Automatic launch,
-token renewal, migration of existing agents
-and a live consumer-repository approval/publish test remain work for #124.
+token renewal, migration of existing agents and a live consumer-repository
+approval/publish test remain follow-up work for #124.
+
+The broker-only queue composition reuses dispatch, recovery and status
+publication with repository-scoped inventory. It expects trusted per-issue
+sockets at `<commandSocketRoot>/issue-<n>/commands.sock`. New containers
+carry `air.agent.broker-repository=<id>`; the legacy watchdog ignores them,
+and the scoped watchdog ignores legacy and other repository containers.
+Recreate older manual broker-only containers to apply the new labels.
+There is deliberately no automatic executable or default cutover yet:
+exclusive queue ownership and broker provisioning must precede activation.
 CI uses local sockets and fake Git operations, not real credentials.
 
 ### Trusted initial issue branch provisioning

@@ -14,6 +14,12 @@ import {
 } from "../adapters/local/trusted-bundle-ingress.js";
 import { PushBundleProtocol } from "../adapters/local/push-bundle-protocol.js";
 
+import {
+  BrokerIdentityProtocol,
+  BrokerKind,
+  type BrokerIdentity,
+} from "../adapters/local/broker-identity-protocol.js";
+
 const PrivateDirectory = 0o700;
 const PrivateSocket = 0o600;
 const PermissionMask = 0o777;
@@ -41,6 +47,7 @@ export class TrustedBundlePushSocketServer {
   readonly socketPath: string;
   private readonly ingress: TrustedBundleIngress;
   private readonly socketDirectory: string;
+  private readonly identity: BrokerIdentity;
   private readonly active = new Set<Promise<void>>();
   private server: Server | null = null;
 
@@ -51,6 +58,10 @@ export class TrustedBundlePushSocketServer {
     if (!isAbsolute(options.socketDirectory))
       throw new Error("Socket directory must be absolute");
     this.socketDirectory = options.socketDirectory;
+    this.identity = {
+      kind: BrokerKind.Push,
+      repositoryId: options.repositoryId,
+    };
     this.socketPath = join(this.socketDirectory, "push.sock");
     this.ingress = new TrustedBundleIngress(
       options.ingressDirectory,
@@ -117,6 +128,16 @@ export class TrustedBundlePushSocketServer {
     response: ServerResponse,
   ): Promise<void> {
     try {
+      if (
+        request.method === BrokerIdentityProtocol.Method &&
+        request.url === BrokerIdentityProtocol.Path
+      ) {
+        return this.reply(
+          response,
+          StatusCodes.OK,
+          Buffer.from(JSON.stringify(this.identity)),
+        );
+      }
       const status = await this.dispatch(request);
       this.reply(response, status);
     } catch {
@@ -162,9 +183,17 @@ export class TrustedBundlePushSocketServer {
     return values[0];
   }
 
-  private reply(response: ServerResponse, status: number): void {
+  private reply(
+    response: ServerResponse,
+    status: number,
+    body: Buffer = Buffer.alloc(0),
+  ): void {
     if (response.destroyed || response.headersSent) return;
-    response.writeHead(status, { "Content-Length": "0", Connection: "close" });
-    response.end();
+    response.writeHead(status, {
+      "Content-Type": BrokerIdentityProtocol.MediaType,
+      "Content-Length": body.length,
+      Connection: "close",
+    });
+    response.end(body);
   }
 }

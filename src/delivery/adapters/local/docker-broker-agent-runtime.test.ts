@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { chmod, mkdtemp, rm } from "node:fs/promises";
-import { createServer, type Server } from "node:net";
+import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { DeliveryPhase } from "../../domain/state-machine.js";
 import {
   DockerBrokerAgentRuntime,
   type BrokerAgentDockerOptions,
@@ -75,6 +76,10 @@ describe("DockerBrokerAgentRuntime", () => {
           "run",
           "--detach",
           "--no-deps",
+          "--label",
+          "air.agent.issue=7",
+          "--label",
+          "air.agent.broker-repository=42",
           "broker-agent",
           "7",
         ],
@@ -137,6 +142,39 @@ describe("DockerBrokerAgentRuntime", () => {
     await assert.rejects(absent.start(7, checkout), /Absent socket/);
   });
 
+  it("labels queued runs and starts a scoped finisher", async () => {
+    const calls: Call[] = [];
+    const runtime = new DockerBrokerAgentRuntime(
+      options,
+      async (args, env) => {
+        calls.push({ args, env });
+      },
+      verify,
+      () => now,
+    );
+    const launch = {
+      issue: 7,
+      phase: DeliveryPhase.Build,
+      requestedAt: new Date(now).toISOString(),
+    };
+    await runtime.startRun(launch, checkout, "claude-opus-5-5");
+    await runtime.finishRun({ name: "run-7", issue: 7, exitCode: 1 }, checkout);
+
+    assert.ok(calls[0]?.args.includes("air.agent.phase=build"));
+    assert.ok(calls[0]?.args.includes("ANTHROPIC_MODEL=claude-opus-5-5"));
+    assert.ok(calls[1]?.args.includes("air.agent.broker-repository=42"));
+    assert.ok(calls[1]?.args.includes("air.agent.finishes=run-7"));
+    assert.deepEqual(calls[1]?.args.slice(-3), [
+      "broker-agent",
+      "--finish",
+      "7",
+    ]);
+    await assert.rejects(
+      runtime.startRun(launch, checkout, "x --privileged"),
+      /Invalid model/,
+    );
+  });
+
   it("redacts Docker errors containing tokens", async () => {
     const runtime = new DockerBrokerAgentRuntime(
       options,
@@ -155,7 +193,15 @@ describe("DockerBrokerAgentRuntime", () => {
   it("requires actual private reachable Unix sockets", async () => {
     const directory = await mkdtemp(join(tmpdir(), "air-broker-agent-"));
     const paths = [join(directory, "push"), join(directory, "command")];
-    const servers = paths.map(() => createServer((socket) => socket.end()));
+    const identities = [
+      { kind: "push", repositoryId: 42 },
+      { kind: "command", repositoryId: 42, issue: 7 },
+    ];
+    const servers = identities.map((identity) =>
+      createServer((_request, response) => {
+        response.end(JSON.stringify(identity));
+      }),
+    );
     try {
       for (const [index, server] of servers.entries()) {
         await listen(server, paths[index]);
@@ -166,10 +212,11 @@ describe("DockerBrokerAgentRuntime", () => {
         async () => {},
       );
 
-      await runtime.verifyTransport();
+      await runtime.verifyTransport(7);
+      await assert.rejects(runtime.verifyTransport(8), /mismatched/);
       await chmod(paths[1], 0o666);
 
-      await assert.rejects(runtime.verifyTransport(), /must be private/);
+      await assert.rejects(runtime.verifyTransport(7), /must be private/);
     } finally {
       for (const server of servers) {
         await new Promise<void>((resolve) => server.close(() => resolve()));

@@ -1,7 +1,15 @@
 import { execFile } from "node:child_process";
 import { lstat, realpath } from "node:fs/promises";
-import { createConnection } from "node:net";
 import { promisify } from "node:util";
+import type { AgentLaunch } from "../../application/agent-launch.js";
+import type { ExitedRun } from "../../application/recover-dead-runs.js";
+import { DeliveryPhase } from "../../domain/state-machine.js";
+import { BrokerKind, type BrokerIdentity } from "./broker-identity-protocol.js";
+import { BrokerSocketIdentityClient } from "./broker-socket-identity-client.js";
+import {
+  AgentContainerLabel,
+  DockerAgentInventory,
+} from "./docker-agent-runtime.js";
 
 export type BrokerAgentDockerOptions = Readonly<{
   composeFile: string;
@@ -28,19 +36,25 @@ type Runner = (
   env: NodeJS.ProcessEnv,
 ) => Promise<void>;
 
-type SocketVerifier = (path: string) => Promise<void>;
+type SocketVerifier = (path: string, expected: BrokerIdentity) => Promise<void>;
 
 const run = promisify(execFile);
 const PrivateSocket = 0o600;
 const PermissionMask = 0o777;
 const MinValidityMs = 30_000;
 const MaxValidityMs = 3_660_000;
+const ModelName = /^[a-z0-9][a-z0-9.-]{0,63}$/;
+const ContainerName = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
+const Phases: ReadonlySet<string> = new Set(Object.values(DeliveryPhase));
 
 const runDocker: Runner = async (args, env) => {
   await run("docker", [...args], { env, maxBuffer: 1024 * 1024 });
 };
 
-async function requireSocket(path: string): Promise<void> {
+async function requireSocket(
+  path: string,
+  expected: BrokerIdentity,
+): Promise<void> {
   const info = await lstat(path);
   if (!info.isSocket() || info.uid !== process.getuid?.())
     throw new Error("Broker socket must be owned");
@@ -48,15 +62,7 @@ async function requireSocket(path: string): Promise<void> {
     throw new Error("Broker socket must be private");
   if ((await realpath(path)) !== path)
     throw new Error("Broker socket must be canonical");
-  await new Promise<void>((resolve, reject) => {
-    const socket = createConnection(path);
-    socket.setTimeout(5000, () => socket.destroy(new Error("Socket timeout")));
-    socket.once("error", reject);
-    socket.once("connect", () => {
-      socket.destroy();
-      resolve();
-    });
-  });
+  await new BrokerSocketIdentityClient().verify(path, expected);
 }
 
 /** Explicit standalone service; never inherit the trusted environment. */
@@ -68,15 +74,63 @@ export class DockerBrokerAgentRuntime {
     private readonly now: () => number = Date.now,
   ) {}
 
-  async verifyTransport(): Promise<void> {
+  async verifyTransport(issue: number): Promise<void> {
+    if (!Number.isSafeInteger(issue) || issue <= 0)
+      throw new Error("Invalid issue");
     const { pushSocket, commandSocket } = this.options;
     if (pushSocket === commandSocket)
       throw new Error("Distinct sockets required");
-    await this.verifySocket(pushSocket);
-    await this.verifySocket(commandSocket);
+    const repositoryId = this.options.repositoryId;
+    await this.verifySocket(pushSocket, {
+      kind: BrokerKind.Push,
+      repositoryId,
+    });
+    await this.verifySocket(commandSocket, {
+      kind: BrokerKind.Command,
+      repositoryId,
+      issue,
+    });
   }
 
-  async start(issue: number, checkout: Checkout): Promise<void> {
+  start(issue: number, checkout: Checkout): Promise<void> {
+    return this.launch(issue, checkout, [], []);
+  }
+
+  async startRun(
+    launch: AgentLaunch,
+    checkout: Checkout,
+    model: string | null,
+  ): Promise<void> {
+    if (!Phases.has(launch.phase)) throw new Error("Invalid phase");
+    if (model !== null && !ModelName.test(model))
+      throw new Error("Invalid model");
+    const extra = [
+      "--label",
+      `${AgentContainerLabel.Phase}=${launch.phase}`,
+      ...(model ? ["--env", `ANTHROPIC_MODEL=${model}`] : []),
+    ];
+    return this.launch(launch.issue, checkout, extra, []);
+  }
+
+  async finishRun(run: ExitedRun, checkout: Checkout): Promise<void> {
+    if (!ContainerName.test(run.name)) throw new Error("Invalid run");
+    if (run.finishes !== undefined) throw new Error("Cannot finish a finisher");
+    if (run.exitCode === null || run.exitCode === 0)
+      throw new Error("Run did not fail");
+    return this.launch(
+      run.issue,
+      checkout,
+      ["--label", `${AgentContainerLabel.Finishes}=${run.name}`],
+      ["--finish"],
+    );
+  }
+
+  private async launch(
+    issue: number,
+    checkout: Checkout,
+    extra: readonly string[],
+    command: readonly string[],
+  ): Promise<void> {
     if (!Number.isSafeInteger(issue) || issue <= 0)
       throw new Error("Invalid issue");
     if (checkout.repositoryId !== this.options.repositoryId)
@@ -86,7 +140,9 @@ export class DockerBrokerAgentRuntime {
       throw new Error("Checkout credential expires too soon");
     if (remaining > MaxValidityMs || !checkout.token.trim())
       throw new Error("Invalid checkout credential");
-    await this.verifyTransport();
+    await this.verifyTransport(issue);
+    if (checkout.expiresAt - this.now() <= MinValidityMs)
+      throw new Error("Checkout credential expires too soon");
     const args = [
       "--host",
       `unix://${this.options.dockerSocket}`,
@@ -100,7 +156,13 @@ export class DockerBrokerAgentRuntime {
       "run",
       "--detach",
       "--no-deps",
+      "--label",
+      `${AgentContainerLabel.Issue}=${issue}`,
+      "--label",
+      `${AgentContainerLabel.BrokerRepository}=${this.options.repositoryId}`,
+      ...extra,
       "broker-agent",
+      ...command,
       String(issue),
     ];
     try {
@@ -129,4 +191,32 @@ export class DockerBrokerAgentRuntime {
       CLAUDE_CODE_OAUTH_TOKEN: options.claudeOAuthToken,
     };
   }
+}
+
+/** Inventory never inherits the checkout App key or ambient Docker context. */
+export function brokerAgentInventory(
+  options: Pick<
+    BrokerAgentDockerOptions,
+    "dockerSocket" | "repositoryId" | "path" | "home"
+  >,
+): DockerAgentInventory {
+  return new DockerAgentInventory(
+    "docker",
+    async (file, args) => {
+      try {
+        const result = await run(
+          file,
+          ["--host", `unix://${options.dockerSocket}`, ...args],
+          {
+            env: { PATH: options.path, HOME: options.home },
+            maxBuffer: 1024 * 1024,
+          },
+        );
+        return result.stdout;
+      } catch {
+        throw new Error("Broker-only Docker inventory failed");
+      }
+    },
+    options.repositoryId,
+  );
 }

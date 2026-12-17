@@ -9,6 +9,7 @@ import {
 import { isEntryPoint, required, type Env } from "./config.js";
 import { TrustedAgentCommandRuntime } from "./trusted-agent-command-runtime.js";
 import { TrustedAgentCommandSocketServer } from "./trusted-agent-command-socket-server.js";
+import { BrokerKind } from "../adapters/local/broker-identity-protocol.js";
 
 export type TrustedAgentCommandConfig = Readonly<{
   agent: AgentConfig;
@@ -78,7 +79,15 @@ export async function runTrustedAgentCommands(
   const runtime = new TrustedAgentCommandRuntime(config.issue, (invocation) =>
     executeAgentInvocation(services, invocation),
   );
-  const server = new TrustedAgentCommandSocketServer(config.directory, runtime);
+  const server = new TrustedAgentCommandSocketServer(
+    config.directory,
+    runtime,
+    {
+      kind: BrokerKind.Command,
+      repositoryId: config.repositoryId,
+      issue: config.issue,
+    },
+  );
   if (signal.aborted) return;
   await server.start();
   try {

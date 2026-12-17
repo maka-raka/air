@@ -18,6 +18,8 @@ import {
   type BrokerDecision,
 } from "../adapters/local/trusted-push-broker.js";
 import type { PushRequest } from "../adapters/github/trusted-push-broker.js";
+import { BrokerSocketIdentityClient } from "../adapters/local/broker-socket-identity-client.js";
+import { BrokerKind } from "../adapters/local/broker-identity-protocol.js";
 import { TrustedBundlePushSocketServer } from "./trusted-bundle-push-socket-server.js";
 
 const Proposal = {
@@ -121,6 +123,19 @@ async function withFixture(run: (fixture: Fixture) => Promise<void>) {
 }
 
 describe("TrustedBundlePushSocketServer", () => {
+  it("reports repository identity without staging or publishing", async () =>
+    withFixture(async (f) => {
+      const client = new BrokerSocketIdentityClient();
+      const identity = { kind: BrokerKind.Push, repositoryId: 42 };
+      await client.verify(f.server.socketPath, identity);
+      await assert.rejects(
+        client.verify(f.server.socketPath, { ...identity, repositoryId: 43 }),
+        /mismatched/,
+      );
+      assert.deepEqual(f.calls, []);
+      assert.deepEqual(await f.staged(), []);
+    }));
+
   it("spools binary bytes privately and cleans up", async () =>
     withFixture(async (f) => {
       const info = await lstat(f.server.socketPath);

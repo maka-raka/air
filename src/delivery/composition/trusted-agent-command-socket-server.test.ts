@@ -9,6 +9,8 @@ import { promisify } from "node:util";
 import { describe, it } from "node:test";
 import { AgentCommandSocketClient } from "../adapters/local/agent-command-socket-client.js";
 import { AgentCommandProtocol } from "../adapters/local/agent-command-protocol.js";
+import { BrokerSocketIdentityClient } from "../adapters/local/broker-socket-identity-client.js";
+import { BrokerKind } from "../adapters/local/broker-identity-protocol.js";
 import { TrustedAgentCommandSocketServer } from "./trusted-agent-command-socket-server.js";
 
 async function withDirectory(run: (directory: string) => Promise<void>) {
@@ -29,6 +31,32 @@ function deferred() {
 }
 
 describe("trusted agent command socket", () => {
+  it("exposes only the configured issue identity without dispatching", async () => {
+    await withDirectory(async (directory) => {
+      const identity = {
+        kind: BrokerKind.Command,
+        repositoryId: 42,
+        issue: 7,
+      };
+      const server = new TrustedAgentCommandSocketServer(
+        directory,
+        { execute: async () => assert.fail("Identity must not dispatch") },
+        identity,
+      );
+      await server.start();
+      try {
+        const client = new BrokerSocketIdentityClient();
+        await client.verify(server.socketPath, identity);
+        await assert.rejects(
+          client.verify(server.socketPath, { ...identity, issue: 8 }),
+          /mismatched/,
+        );
+      } finally {
+        await server.stop();
+      }
+    });
+  });
+
   it("sends one command from a credential-free agent CLI", async () => {
     await withDirectory(async (directory) => {
       const calls: unknown[] = [];
