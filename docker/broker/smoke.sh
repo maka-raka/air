@@ -70,7 +70,10 @@ if AIR_PUSH_SOCKET_HOST="$missing" "${compose[@]}" run --rm --no-deps --entrypoi
   echo "missing socket was accepted" >&2
   exit 1
 fi
-! sudo test -e "$missing"
+if sudo test -e "$missing"; then
+  echo "missing socket path was created" >&2
+  exit 1
+fi
 
 # Graceful termination closes the listener. Recreate agents after restart.
 docker stop -t 10 air-broker-ci >/dev/null
