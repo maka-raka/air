@@ -313,6 +313,49 @@ client, launcher changes, credential removal and installed consumer E2E
 still remain under #124. The socket-to-runtime test uses real local Git,
 signed approvals, mocked GitHub REST and local substitution for HTTPS Git.
 
+### Agent push command
+
+The agent can submit an explicitly reviewed commit through the installed
+AIR CLI from a checkout containing the local canonical issue branch:
+
+```sh
+air push 12 <expected-head> <reviewed-new-head>
+```
+
+Both SHAs must be full lowercase SHA-1 commit IDs; the existing remote
+issue branch must already have the expected HEAD. Configuration comes
+only from explicit AIR_PUSH_REPOSITORY_ID and AIR_PUSH_SOCKET (absolute
+Unix socket path). Unlike other agent commands, push does not load .env.air,
+accept flags, or compose credential-bearing agent services. It does not
+create the initial issue branch, request or issue an approval, or infer
+authority from local state.
+
+The unprivileged builder verifies that the canonical local issue ref matches
+the reviewed commit and that the old commit is an ancestor. It uses native
+Git to create an incremental version-2 bundle to bounded binary stdout,
+with a 32 MiB output cap and subprocess timeout, no Git credentials in the
+child environment, and no temporary refs or direct remote mutation. The
+bundle header must advertise exactly the requested ref and exact reviewed
+SHA. The builder's checks are convenience and data minimization, not an
+authorization boundary; the receiver independently validates every object.
+
+The client sends exactly one binary POST over the configured Unix socket
+using the shared bounded protocol; no agent token, filesystem path or
+caller evidence goes on the wire. A complete 204 is success. Explicit
+rejection/busy yields exit 2. Missing socket, transport error, timeout or
+unknown server result yields exit 1 with an uncertain-outcome message,
+even if the failure might have preceded publication. Never retry blindly
+or fall back to direct Git push; independently reconcile the exact remote
+ref. No server error body or Git subprocess output is printed.
+
+This CLI is not yet wired into Docker or the launcher and does not remove
+the legacy agent write credential or prevent a compromised existing agent
+from pushing directly. Broker isolation, socket provisioning, read-only
+agent credentials, trusted reporting, first-branch provisioning and live
+consumer acceptance remain under #124. The socket-to-runtime test uses the
+actual client and incremental bundle builder with real local Git, signed
+approvals and mocked GitHub HTTP/HTTPS transport.
+
 ### Planned steps (separate changes)
 
 1. Run `air-check` from the operator's poller when a delivery's pull request has a new head, so nobody has to start it.
