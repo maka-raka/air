@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
@@ -16,6 +24,7 @@ import {
   generateRecordKeys,
 } from "../adapters/signature/record-signature.js";
 import { TrustedBrokerRuntime } from "./trusted-broker-runtime.js";
+import { TrustedBundlePushSocketServer } from "./trusted-bundle-push-socket-server.js";
 
 const execute = promisify(execFile);
 const Ref = "refs/heads/air/issue-12";
@@ -239,7 +248,68 @@ function withProtectedFixture(run: (fixture: Fixture) => Promise<void>) {
   return withFixture(run, ".github/workflows/ci.yml");
 }
 
+async function upload(
+  socketPath: string,
+  proposal: unknown,
+  body: Buffer,
+): Promise<number | undefined> {
+  return new Promise((resolve, reject) => {
+    const outgoing = request(
+      {
+        socketPath,
+        path: "/v1/push",
+        method: "POST",
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "Content-Length": body.length,
+          "X-Air-Proposal": JSON.stringify(proposal),
+        },
+      },
+      (response) => {
+        response.resume();
+        response.once("end", () => resolve(response.statusCode));
+      },
+    );
+    outgoing.once("error", reject);
+    outgoing.end(body);
+  });
+}
+
 describe("TrustedBrokerRuntime", () => {
+  it("routes socket uploads through signed approval and quarantine", async () =>
+    withFixture(async (f) => {
+      const socketDirectory = join(f.root, "socket");
+      const ingressDirectory = join(f.root, "ingress");
+      await mkdir(socketDirectory, { mode: 0o700 });
+      await mkdir(ingressDirectory, { mode: 0o700 });
+      const server = new TrustedBundlePushSocketServer(
+        { socketDirectory, ingressDirectory, repositoryId: 42 },
+        f.runtime(),
+      );
+      const input = f.input();
+      const bundle = await readFile(input.bundlePath);
+      await server.start();
+      try {
+        const denied = await upload(server.socketPath, input.proposal, bundle);
+        assert.equal(denied, 403);
+        assert.equal(f.minted, 0);
+        await f.approve();
+        const published = await upload(
+          server.socketPath,
+          input.proposal,
+          bundle,
+        );
+        assert.equal(published, 204);
+        assert.equal(f.minted, 1);
+        assert.equal(await f.remoteHead(), f.head);
+        assert.deepEqual(await readdir(ingressDirectory), []);
+        assert.deepEqual(await readdir(f.staging), []);
+      } finally {
+        await server.stop();
+      }
+    }));
+
+
   it("rejects invalid privileged configuration before use", async () =>
     withFixture(async (f) => {
       const options = f.options();
