@@ -20,6 +20,14 @@ async function withDirectory(run: (directory: string) => Promise<void>) {
   }
 }
 
+function deferred() {
+  let resolve: () => void = () => undefined;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
 describe("trusted agent command socket", () => {
   it("sends one command from a credential-free agent CLI", async () => {
     await withDirectory(async (directory) => {
@@ -34,11 +42,9 @@ describe("trusted agent command socket", () => {
       try {
         assert.equal((await lstat(server.socketPath)).mode & 0o777, 0o600);
         // Broker mode must never load a repository-provided .env.
-        await writeFile(
-          join(directory, ".env.air"),
-          "AIR_AGENT_TOKEN=unsafe\n",
-        );
-        await chmod(join(directory, ".env.air"), 0o644);
+        const envFile = join(directory, ".env.air");
+        await writeFile(envFile, "AIR_AGENT_TOKEN=unsafe\n");
+        await chmod(envFile, 0o644);
         const run = promisify(execFile);
         const { stdout } = await run(
           process.execPath,
@@ -73,14 +79,12 @@ describe("trusted agent command socket", () => {
       await server.start();
       try {
         const client = new AgentCommandSocketClient(server.socketPath);
-        await assert.rejects(
-          client.execute(["start", "42"]),
-          (error: Error) => {
-            assert.match(error.message, /outcome uncertain/);
-            assert.doesNotMatch(error.message, /private-token/);
-            return true;
-          },
-        );
+        const attempt = client.execute(["start", "42"]);
+        await assert.rejects(attempt, (error: Error) => {
+          assert.match(error.message, /outcome uncertain/);
+          assert.doesNotMatch(error.message, /private-token/);
+          return true;
+        });
         assert.equal(calls, 1);
       } finally {
         await server.stop();
@@ -99,7 +103,7 @@ describe("trusted agent command socket", () => {
       });
       await server.start();
       try {
-        const code = await new Promise<number | undefined>((resolve, reject) => {
+        const code = await new Promise<number>((resolve, reject) => {
           const outgoing = request(
             {
               socketPath: server.socketPath,
@@ -112,7 +116,7 @@ describe("trusted agent command socket", () => {
             },
             (response) => {
               response.resume();
-              response.once("end", () => resolve(response.statusCode));
+              response.once("end", () => resolve(response.statusCode ?? 0));
             },
           );
           outgoing.once("error", reject);
@@ -128,8 +132,8 @@ describe("trusted agent command socket", () => {
 
   it("serializes commands and refuses a concurrent request", async () => {
     await withDirectory(async (directory) => {
-      const entered = Promise.withResolvers<void>();
-      const release = Promise.withResolvers<void>();
+      const entered = deferred();
+      const release = deferred();
       const calls: unknown[] = [];
       const server = new TrustedAgentCommandSocketServer(directory, {
         execute: async (argv) => {
@@ -144,10 +148,8 @@ describe("trusted agent command socket", () => {
       const first = client.execute(["start", "42"]);
       try {
         await Promise.race([entered.promise, first]);
-        await assert.rejects(
-          client.execute(["gate", "42"]),
-          /outcome uncertain/,
-        );
+        const second = client.execute(["gate", "42"]);
+        await assert.rejects(second, /outcome uncertain/);
         assert.deepEqual(calls, [["start", "42"]]);
         release.resolve();
         assert.deepEqual(await first, { text: "ok", exitCode: 0 });
@@ -171,13 +173,10 @@ describe("trusted agent command socket", () => {
 
   it("fails closed when the trusted command socket is absent", async () => {
     await withDirectory(async (directory) => {
-      const client = new AgentCommandSocketClient(
-        join(directory, "absent.sock"),
-      );
-      await assert.rejects(
-        client.execute(["start", "42"]),
-        /outcome uncertain/,
-      );
+      const socket = join(directory, "absent.sock");
+      const client = new AgentCommandSocketClient(socket);
+      const attempt = client.execute(["start", "42"]);
+      await assert.rejects(attempt, /outcome uncertain/);
     });
   });
 });
