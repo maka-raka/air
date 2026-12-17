@@ -124,7 +124,9 @@ function issues(output: string): number[] {
 }
 
 /** Read-only container inventory. Scoped mode cannot recover legacy runs. */
-export class DockerAgentInventory implements AgentRunsSourcePort, ExitedRunsPort {
+export class DockerAgentInventory
+  implements AgentRunsSourcePort, ExitedRunsPort
+{
   private readonly scope: string;
 
   constructor(
