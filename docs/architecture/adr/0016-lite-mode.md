@@ -242,6 +242,34 @@ concurrency limits and orphan cleanup. Real Git tests simulate the remote
 locally, including concurrent refreshes and intervening branch updates;
 a live GitHub consumer run remains required.
 
+### Trusted quarantine broker composition
+
+The trusted composition root now assembles the signed approval store with
+the operator public key only, the quarantine-specific remote evidence
+provider, the fresh trusted seed factory, history-wide validation and the
+repository-scoped GitHub App publisher. All components share one configured
+repository identity. The App credential issuer is constructed from trusted
+configuration; neither the approval signer nor an agent-provided evidence
+provider is accepted. The read credential must be separately provisioned
+with actual read-only access.
+
+The runtime offers trusted-only evaluate and publish methods. The input
+contains the exact proposal identifiers and a bundle path resolved by a
+trusted caller; changed paths are independently derived from Git objects.
+Evaluation never requests a write credential. Publication rechecks remote
+evidence and short-lived approval before the publisher obtains an
+installation token and executes the old-SHA lease.
+
+This replaces the previous composition of the legacy metadata-only socket
+broker; the old transport is not reused or activated. No listener, CLI
+registration or implicit environment-file loading is introduced. Ingress,
+OS separation, directory ownership and ancestry, resource limits, App
+credential provisioning and agent write credential removal remain deployment
+and integration work under #124. A trusted path must never originate from
+an untrusted request. The installed consumer live GitHub test is still
+required. Integration tests use real local Git repositories and signed
+approval files, with mock GitHub HTTP and HTTPS-to-local transport only.
+
 ### Planned steps (separate changes)
 
 1. Run `air-check` from the operator's poller when a delivery's pull request has a new head, so nobody has to start it.
