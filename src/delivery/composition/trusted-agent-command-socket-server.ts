@@ -12,6 +12,11 @@ import {
   type AgentCommandReply,
 } from "../adapters/local/agent-command-protocol.js";
 
+import {
+  BrokerIdentityProtocol,
+  type BrokerIdentity,
+} from "../adapters/local/broker-identity-protocol.js";
+
 type CommandPort = Readonly<{
   execute(value: unknown): Promise<AgentCommandReply | null>;
 }>;
@@ -31,6 +36,7 @@ export class TrustedAgentCommandSocketServer {
   constructor(
     private readonly directory: string,
     private readonly commands: CommandPort,
+    private readonly identity?: BrokerIdentity,
   ) {
     if (!isAbsolute(directory))
       throw new Error("Agent command socket directory must be absolute");
@@ -95,6 +101,12 @@ export class TrustedAgentCommandSocketServer {
     request: IncomingMessage,
     response: ServerResponse,
   ): Promise<void> {
+    if (
+      request.method === BrokerIdentityProtocol.Method &&
+      request.url === BrokerIdentityProtocol.Path
+    ) {
+      return this.identityReply(response);
+    }
     if (request.method !== AgentCommandProtocol.Method)
       return this.reply(response, StatusCodes.METHOD_NOT_ALLOWED);
     if (request.url !== AgentCommandProtocol.Path)
@@ -125,6 +137,15 @@ export class TrustedAgentCommandSocketServer {
     } finally {
       this.busy = false;
     }
+  }
+
+  private identityReply(response: ServerResponse): void {
+    if (!this.identity) return this.reply(response, StatusCodes.NOT_FOUND);
+    this.reply(
+      response,
+      StatusCodes.OK,
+      Buffer.from(JSON.stringify(this.identity)),
+    );
   }
 
   private async read(
