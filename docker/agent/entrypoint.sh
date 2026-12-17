@@ -33,6 +33,7 @@ for name in \
   AIR_GITHUB_APP_PRIVATE_KEY_PEM \
   AIR_GITHUB_APP_INSTALLATION_TOKEN \
   AIR_CHECKOUT_APP_PRIVATE_KEY_PEM \
+  AIR_PR_APP_PRIVATE_KEY_PEM \
   GITHUB_APP_PRIVATE_KEY \
   GH_APP_PRIVATE_KEY; do
   [[ -z "${!name:-}" ]] || fail "privileged credential $name must not enter the agent container"
