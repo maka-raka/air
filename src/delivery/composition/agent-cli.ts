@@ -703,8 +703,7 @@ export async function executeAgentInvocation(
     const required = await services.lenses.read(invocation.issue);
     return {
       text: renderLenses(required),
-      exitCode:
-        required.problems.length > 0 ? ExitCode.Rejected : ExitCode.Ok,
+      exitCode: required.problems.length > 0 ? ExitCode.Rejected : ExitCode.Ok,
     };
   }
   const outcome = await runAgent(services, invocation);
