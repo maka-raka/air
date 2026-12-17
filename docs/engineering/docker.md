@@ -267,7 +267,7 @@ the entrypoint can check configuration and expiry, but only the trusted
 issuer verifies the token's scope. A detached start does not prove the
 session reached the task; inspect the container status and trusted broker
 audit. Recreate the agent after either broker restarts. Automatic launch,
-PR provisioning, token renewal, migration of existing agents
+token renewal, migration of existing agents
 and a live consumer-repository approval/publish test remain work for #124.
 CI uses local sockets and fake Git operations, not real credentials.
 
@@ -312,6 +312,53 @@ pinned to the last verified default SHA, not an atomic transaction over
 issue state and both refs. Subsequent updates still require the Push Broker's
 independent exact-commit authorization. Opening a PR or launching a container
 is not part of this command. No live GitHub ref is created by CI.
+
+### Trusted issue pull request provisioning
+
+After a broker-published commit is reviewed, a trusted operator may open
+a PR without giving an agent any GitHub write permissions. Use a **separate**
+GitHub App installed only on the target repository with Pull requests: write,
+Contents: read, Issues: read and Metadata: read. Do not use the push or
+checkout App key; configure only:
+
+| Variable | Purpose |
+| --- | --- |
+| `AIR_REPOSITORY` | Target repository full name |
+| `AIR_PR_REPOSITORY_ID` | Immutable numeric repository ID |
+| `AIR_PR_APP_ID` | Dedicated PR App ID |
+| `AIR_PR_APP_INSTALLATION_ID` | Dedicated PR App installation ID |
+| `AIR_PR_APP_PRIVATE_KEY_PEM` | PR App key, trusted operator environment only |
+
+Inspect the published issue head and default branch head independently,
+then pass their exact full SHAs from the trusted host AIR artifact:
+
+```bash
+node dist/src/delivery/composition/trusted-pull-request-provision-cli.js 42 "$ISSUE_HEAD_SHA" "$DEFAULT_HEAD_SHA"
+```
+
+The issuer requests and verifies one repository's exact PR permission profile,
+with no Contents: write, Issues: write or workflow permission. The command
+derives the head as `air/issue-42`, reads the actual default base, verifies
+repository identity, an open non-PR issue, both pinned SHAs and credential
+expiry. It checks for **all** existing PRs from this head: exactly one matching
+open PR is a no-op; closed, conflicting or multiple PRs require operator
+review. It uses only the create-PR operation, with a fixed issue reference
+and title: no agent-controlled body, merge, ref update, PR update or retry.
+The PR is not an approval to merge. It is a regular PR so the tool does not
+depend on availability of draft PRs in private repositories.
+
+GitHub create-PR accepts branch names, not conditional head/base SHAs.
+There is no atomic check-and-create across those refs and issue state.
+The command rechecks both refs and issue before the POST, validates the
+returned PR, reads it back, rechecks the refs and lists PRs again. If the mutation fails,
+the response is uncertain, or state differs afterward, it returns
+`reconcile-required`: a PR may already exist. Inspect it as the operator;
+never retry blindly or automatically close a PR. Use rulesets and controlled
+branch writers, with no auto-merge or privileged untrusted PR CI: a later
+push can change a PR head even after successful validation. This manual
+command cannot establish an independently signed push approval; the existing
+push broker remains responsible for publication and the regular gate/review
+policies remain responsible for merging. No live PR is opened by CI.
 
 ## 4. Automatic agent runs
 
