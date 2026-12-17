@@ -93,8 +93,7 @@ describe("trusted branch provision CLI", () => {
         );
       if (path === "/repos/fixture/project")
         return body({ id: 42, default_branch: "main" });
-      if (path.endsWith("/issues/7"))
-        return body({ number: 7, state: "open" });
+      if (path.endsWith("/issues/7")) return body({ number: 7, state: "open" });
       if (path.endsWith("/git/ref/heads/main"))
         return body({
           ref: "refs/heads/main",
