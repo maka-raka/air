@@ -8,6 +8,7 @@ import { join } from "node:path";
 import {
   AgentCliCommand,
   composeAgent,
+  executeAgentInvocation,
   auditVerify,
   keygen,
   keyRole,
@@ -21,6 +22,7 @@ import {
   initArgs,
 } from "./agent-cli.js";
 import type { AgentConfig } from "./agent-cli.js";
+import { TrustedAgentCommandRuntime } from "./trusted-agent-command-runtime.js";
 import type { HttpRequest } from "../adapters/github/github-rest-client.js";
 import { DeliveryFailure } from "../application/execute-delivery-command.js";
 import {
@@ -170,6 +172,32 @@ const config: AgentConfig = {
 };
 
 describe("agent CLI composition", () => {
+  it("rejects an unexpected trusted repository ID before writing", async () => {
+    const github = new FakeGitHub();
+    await assert.rejects(
+      composeAgent(config, github.request, 124),
+      /repository ID does not match/,
+    );
+    assert.deepEqual(github.comments, []);
+    assert.deepEqual(github.labels, ["air:requirements:ready"]);
+  });
+
+  it("brokers an issue-bound start through the real trusted use case", async () => {
+    const github = new FakeGitHub();
+    const services = await composeAgent(config, github.request, 123);
+    const broker = new TrustedAgentCommandRuntime(42, (invocation) =>
+      executeAgentInvocation(services, invocation),
+    );
+    assert.equal(await broker.execute(["start", "43"]), null);
+    assert.equal(github.comments.length, 0);
+    assert.deepEqual(await broker.execute(["start", "42"]), {
+      text: "ok: air:requirements:working",
+      exitCode: 0,
+    });
+    assert.deepEqual(github.labels, ["air:requirements:working"]);
+    assert.match(github.comments[1]!.body, /air:record \{"kind":"run-start"/);
+  });
+
   it("classifies issue text for the agent (air context)", async () => {
     const github = new FakeGitHub();
     github.comments.push(

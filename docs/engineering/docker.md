@@ -138,6 +138,51 @@ with direct Git pushes; removing its Contents: write permission, provisioning
 the initial issue ref, and a live end-to-end approval/publication exercise
 remain required before this is a security boundary.
 
+### Experimental trusted agent command transport (#124)
+
+A separate trusted command process can now hold the agent's GitHub token
+and Ed25519 signing key. It runs the existing AIR delivery use cases
+(`context`, `start`, `report`, `block`, `gate` and `lenses`) for one
+explicit issue and repository ID. It is not an arbitrary shell, remote
+filesystem reader, GitHub API proxy or approval endpoint.
+
+In a trusted installed AIR artifact, outside the agent's checkout, supply
+the normal agent configuration (`AIR_AGENT_TOKEN`,
+`AIR_AGENT_SIGNING_KEY`, repository, service logins and public keys) plus:
+
+- `AIR_AGENT_COMMAND_REPOSITORY_ID`: immutable numeric repository ID;
+- `AIR_AGENT_COMMAND_ISSUE`: exact positive issue number;
+- `AIR_AGENT_COMMAND_SOCKET_DIR`: pre-created canonical private directory
+  (0700, broker-owned, under trusted ancestors);
+- `AIR_AUDIT_LOG`: absolute path in trusted storage, one writer per file.
+
+```bash
+node dist/src/delivery/composition/trusted-agent-command-cli.js
+```
+
+Use a repository-scoped reporting token with Contents: read, not write.
+Never export the broker's environment into the agent or launcher. Only
+mount its `commands.sock` file (0600) into an isolated client, with matching
+mapped UID, never the containing directory or the audit log. A credential-free
+client can invoke, for example:
+
+```bash
+AIR_AGENT_COMMAND_SOCKET=/absolute/socket/commands.sock npx --no air gate 42 --check
+```
+
+When the socket variable is configured, the agent CLI does not load
+environment files or fall back to direct API execution. Report and question
+files are read on the client and sent as bounded inline text. The broker
+rejects another issue, file flags, unknown commands, unknown report fact
+fields and concurrent requests. A disconnect or failed reply may mean
+execution occurred: reconcile issue state before retrying.
+
+This is a tested command path, not yet the default Docker agent migration.
+The legacy Compose agent still receives a token and signing key. A separate
+verified read-only checkout credential, issue-specific socket mounting,
+PR creation, migration of the agent entrypoint and a live consumer
+repository test are still required before closing #124.
+
 ## 4. Automatic agent runs
 
 The poller can request an agent run when an approver's command makes a phase ready, and a separate `air-launcher` process starts it ([ADR-0011](../architecture/adr/0011-agent-execution.md) §3–4).
