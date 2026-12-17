@@ -159,10 +159,7 @@ export class GitHubAppInstallationTokenIssuer implements GitHubAppTokenIssuer {
   private readonly issuer: ScopedInstallationTokenIssuer;
 
   constructor(credentials: GitHubAppCredentials) {
-    this.issuer = new ScopedInstallationTokenIssuer(
-      credentials,
-      Profiles.Push,
-    );
+    this.issuer = new ScopedInstallationTokenIssuer(credentials, Profiles.Push);
   }
 
   issue(repositoryId: number): Promise<InstallationToken | null> {
