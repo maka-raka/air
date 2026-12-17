@@ -75,10 +75,7 @@ export async function runTrustedAgentCommands(
   const runtime = new TrustedAgentCommandRuntime(config.issue, (invocation) =>
     executeAgentInvocation(services, invocation),
   );
-  const server = new TrustedAgentCommandSocketServer(
-    config.directory,
-    runtime,
-  );
+  const server = new TrustedAgentCommandSocketServer(config.directory, runtime);
   if (signal.aborted) return;
   await server.start();
   try {
