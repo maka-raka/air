@@ -224,7 +224,8 @@ docker build -t air-agent:local docker/agent
 ```
 
 Start separate trusted push and command brokers as described above. Provision
-`air/issue-<n>` from the trusted base beforehand and pin an AIR artifact
+`air/issue-<n>` from the trusted base beforehand using the trusted branch
+provisioner below and pin an AIR artifact
 that supports both transports in the consumer lockfile. Configure the
 checkout App variables above and these additional host variables:
 
@@ -266,9 +267,51 @@ the entrypoint can check configuration and expiry, but only the trusted
 issuer verifies the token's scope. A detached start does not prove the
 session reached the task; inspect the container status and trusted broker
 audit. Recreate the agent after either broker restarts. Automatic launch,
-initial branch/PR provisioning, token renewal, migration of existing agents
+PR provisioning, token renewal, migration of existing agents
 and a live consumer-repository approval/publish test remain work for #124.
 CI uses local sockets and fake Git operations, not real credentials.
+
+### Trusted initial issue branch provisioning
+
+Before the broker-only agent starts, the trusted operator may explicitly
+create the initial issue ref without exposing a write token to the agent.
+Use the **trusted host** AIR artifact (never the issue checkout) and a
+separate process environment with the push broker's repository configuration:
+
+| Variable | Purpose |
+| --- | --- |
+| `AIR_REPOSITORY` | Repository full name |
+| `AIR_PUSH_REPOSITORY_ID` | Exact numeric immutable repository ID |
+| `AIR_PUSH_READ_TOKEN` | Repository-scoped Metadata, Issues and Contents: read |
+| `AIR_GITHUB_APP_ID` | Publisher App ID |
+| `AIR_GITHUB_APP_INSTALLATION_ID` | Publisher installation ID |
+| `AIR_GITHUB_APP_PRIVATE_KEY_PEM` | Publisher App key, trusted process only |
+
+Independently inspect the current default branch SHA as the operator, then
+explicitly authorize initialization using that exact 40-character SHA:
+
+```bash
+node dist/src/delivery/composition/trusted-branch-provision-cli.js 42 <default-head-sha>
+```
+
+Replace the placeholder with the full reviewed SHA. The command verifies the
+immutable repository ID, that the issue is open and not a pull request, and
+the actual default branch head before obtaining a fresh, repository-scoped
+Contents: write installation token. It rechecks repository identity, default
+branch, issue state, pinned SHA and token expiry immediately before the
+create-only GitHub request. The ref is derived as `refs/heads/air/issue-42`;
+no arbitrary branch, base name, commit content or credential is accepted from
+the agent. The command has no socket handler or agent CLI integration.
+
+An existing issue ref at the same pinned SHA is a no-op; any different ref
+head is refused. Concurrent creation, missing evidence, ambiguous network
+failure or an unexpected response fails closed: inspect the remote ref
+before retrying. No PATCH, delete, force push, reset or automatic retry.
+The default branch or issue can change after the final read; creation is
+pinned to the last verified default SHA, not an atomic transaction over
+issue state and both refs. Subsequent updates still require the Push Broker's
+independent exact-commit authorization. Opening a PR or launching a container
+is not part of this command. No live GitHub ref is created by CI.
 
 ## 4. Automatic agent runs
 
