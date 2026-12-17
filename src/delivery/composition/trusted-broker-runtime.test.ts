@@ -1,15 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
-import {
-  mkdir,
-  mkdtemp,
-  readFile,
-  readdir,
-  rm,
-  writeFile,
-} from "node:fs/promises";
-import { request } from "node:http";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
@@ -17,6 +9,11 @@ import { promisify } from "node:util";
 import type { HttpRequest } from "../adapters/github/github-rest-client.js";
 import { PushDecisionReason } from "../adapters/github/push-authorization-policy.js";
 import type { GitLeaseCommand } from "../adapters/local/git-lease-transport.js";
+import {
+  AgentPushResult,
+  AgentPushSocketClient,
+} from "../adapters/local/agent-push-socket-client.js";
+import { GitPushBundleBuilder } from "../adapters/local/git-push-bundle-builder.js";
 import { SignedPushApprovalStore } from "../adapters/local/signed-push-approval-store.js";
 import { BrokerFailure } from "../adapters/local/trusted-push-broker.js";
 import {
@@ -248,33 +245,6 @@ function withProtectedFixture(run: (fixture: Fixture) => Promise<void>) {
   return withFixture(run, ".github/workflows/ci.yml");
 }
 
-async function upload(
-  socketPath: string,
-  proposal: unknown,
-  body: Buffer,
-): Promise<number | undefined> {
-  return new Promise((resolve, reject) => {
-    const outgoing = request(
-      {
-        socketPath,
-        path: "/v1/push",
-        method: "POST",
-        headers: {
-          "Content-Type": "application/octet-stream",
-          "Content-Length": body.length,
-          "X-Air-Proposal": JSON.stringify(proposal),
-        },
-      },
-      (response) => {
-        response.resume();
-        response.once("end", () => resolve(response.statusCode));
-      },
-    );
-    outgoing.once("error", reject);
-    outgoing.end(body);
-  });
-}
-
 describe("TrustedBrokerRuntime", () => {
   it("routes socket uploads through signed approval and quarantine", async () =>
     withFixture(async (f) => {
@@ -286,16 +256,18 @@ describe("TrustedBrokerRuntime", () => {
         { socketDirectory, ingressDirectory, repositoryId: 42 },
         f.runtime(),
       );
-      const { proposal, bundlePath } = f.input();
-      const bundle = await readFile(bundlePath);
+      const { proposal } = f.input();
+      await f.git(["-C", f.source, "branch", "air/issue-12", f.head]);
+      const bundle = await new GitPushBundleBuilder(f.source).build(proposal);
+      const client = new AgentPushSocketClient(server.socketPath);
       await server.start();
       try {
-        const denied = await upload(server.socketPath, proposal, bundle);
-        assert.equal(denied, 403);
+        const denied = await client.publish(proposal, bundle);
+        assert.equal(denied, AgentPushResult.Rejected);
         assert.equal(f.minted, 0);
         await f.approve();
-        const published = await upload(server.socketPath, proposal, bundle);
-        assert.equal(published, 204);
+        const published = await client.publish(proposal, bundle);
+        assert.equal(published, AgentPushResult.Published);
         assert.equal(f.minted, 1);
         assert.equal(await f.remoteHead(), f.head);
         assert.deepEqual(await readdir(ingressDirectory), []);
