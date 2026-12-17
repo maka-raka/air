@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { chmod, mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:net";
+import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -30,9 +30,21 @@ const checkout = {
 };
 const verify = async () => {};
 
+type Call = { args: readonly string[]; env: NodeJS.ProcessEnv };
+
+function listen(server: Server, path: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(path, () => {
+      server.off("error", reject);
+      resolve();
+    });
+  });
+}
+
 describe("DockerBrokerAgentRuntime", () => {
   it("passes an exact environment and no secret arguments", async () => {
-    const calls: Array<{ args: readonly string[]; env: NodeJS.ProcessEnv }> = [];
+    const calls: Call[] = [];
     const sockets: string[] = [];
     const runtime = new DockerBrokerAgentRuntime(
       options,
@@ -145,14 +157,9 @@ describe("DockerBrokerAgentRuntime", () => {
     const paths = [join(directory, "push"), join(directory, "command")];
     const servers = paths.map(() => createServer((socket) => socket.end()));
     try {
-      await Promise.all(
-        servers.map(
-          (server, index) =>
-            new Promise<void>((resolve) =>
-              server.listen(paths[index], resolve),
-            ),
-        ),
-      );
+      for (const [index, server] of servers.entries()) {
+        await listen(server, paths[index]);
+      }
       await Promise.all(paths.map((path) => chmod(path, 0o600)));
       const runtime = new DockerBrokerAgentRuntime(
         { ...options, pushSocket: paths[0], commandSocket: paths[1] },
@@ -164,12 +171,9 @@ describe("DockerBrokerAgentRuntime", () => {
 
       await assert.rejects(runtime.verifyTransport(), /must be private/);
     } finally {
-      await Promise.all(
-        servers.map(
-          (server) =>
-            new Promise<void>((resolve) => server.close(() => resolve())),
-        ),
-      );
+      for (const server of servers) {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
       await rm(directory, { recursive: true, force: true });
     }
   });
