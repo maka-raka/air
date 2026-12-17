@@ -270,6 +270,49 @@ an untrusted request. The installed consumer live GitHub test is still
 required. Integration tests use real local Git repositories and signed
 approval files, with mock GitHub HTTP and HTTPS-to-local transport only.
 
+### Bounded trusted bundle ingress
+
+The new Unix-domain socket receiver composes a trusted runtime publication
+port and a filesystem ingress adapter. It does not reuse the legacy
+metadata-only broker. There is no TCP listener, installed entrypoint,
+agent-side CLI, or Docker activation in this slice.
+
+Protocol: POST to /v1/push with Content-Type application/octet-stream,
+a positive Content-Length of at most 32 MiB, and one X-Air-Proposal header
+containing a JSON object (at most 2048 bytes). The only accepted metadata
+fields are repositoryId, issue, ref, expectedHead and newHead. Repository
+identity and canonical issue branch are checked before staging. The binary
+body is the Git bundle; no sender-selected filesystem path, credentials,
+approval flags or changed paths are accepted. Transfer encoding and
+duplicate protocol headers are rejected. Do not transmit GitHub credentials.
+
+The socket directory and the separate ingress directory must be absolute,
+broker-owned 0700 directories; their ancestors must be trusted. The socket
+is 0600. The receiver accepts at most eight connections, one request per
+connection and one active staging/publication per receiver. Headers and
+request upload time are bounded. Every accepted upload is streamed into a
+private 0600 file in a newly created private directory; exact byte count
+is checked before dispatch. Files are removed after success or denial
+and on errors. The broker independently snapshots and validates the received
+bundle and verifies signed approval and remote head before using the
+repository-scoped GitHub App publisher.
+
+A 204 response means the broker reported successful publication and cleanup;
+403 means denial, 429 means busy, 503 means unavailable or possibly ambiguous
+publication. Responses contain no body or privileged details. Disconnect,
+timeout, cleanup or publication failure can leave an ambiguous remote outcome;
+never automatically retry a push. Independently reconcile the exact ref.
+Stop closes connections and waits for accepted operations to finish.
+
+Do not expose the socket to arbitrary host processes or mount its parent,
+ingress, quarantine or approval directories into an agent container. Socket
+access alone is not authorization and does not establish OS isolation.
+A separately reviewed deployment must expose only the intended socket to the
+isolated agent, enforce quotas and manage orphan cleanup; the agent-side
+client, launcher changes, credential removal and installed consumer E2E
+still remain under #124. The socket-to-runtime test uses real local Git,
+signed approvals, mocked GitHub REST and local substitution for HTTPS Git.
+
 ### Planned steps (separate changes)
 
 1. Run `air-check` from the operator's poller when a delivery's pull request has a new head, so nobody has to start it.
