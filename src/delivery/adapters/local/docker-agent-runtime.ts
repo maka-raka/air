@@ -41,6 +41,8 @@ export type DockerAgentRuntimeOptions = Readonly<{
 export const AgentContainerLabel = {
   Issue: "air.agent.issue",
   Phase: "air.agent.phase",
+  /** Only broker-only runs have this immutable repository scope. */
+  BrokerRepository: "air.agent.broker-repository",
   /** On a finisher: the run it closes (ADR-0011 §7). */
   Finishes: "air.agent.finishes",
 } as const;
@@ -58,6 +60,7 @@ const EXITED_FORMAT = [
   `{{.Label "${AgentContainerLabel.Issue}"}}`,
   "{{.Status}}",
   `{{.Label "${AgentContainerLabel.Finishes}"}}`,
+  `{{.Label "${AgentContainerLabel.BrokerRepository}"}}`,
 ].join("\t");
 
 const NAME_PREFIX = "air-agent";
@@ -93,8 +96,10 @@ function parseRun(line: string): AgentRun | null {
   };
 }
 
-function parseExited(line: string): ExitedRun | null {
-  const [name = "", issue = "", status = "", finishes = ""] = line.split("\t");
+function parseExited(line: string, scope = ""): ExitedRun | null {
+  const [name = "", issue = "", status = "", finishes = "", repository = ""] =
+    line.split("\t");
+  if (repository !== scope) return null;
   const number = Number(issue);
   if (!Number.isSafeInteger(number) || number < 1) return null;
   if (!CONTAINER_NAME.test(name)) return null;
@@ -118,30 +123,43 @@ function issues(output: string): number[] {
     .filter((issue) => Number.isSafeInteger(issue) && issue > 0);
 }
 
-/**
- * Starts one agent container per launch with `docker compose run`, so the
- * container gets exactly the agent service's image, env files, volumes and
- * hardening from compose.yaml. Arguments are fixed and passed without a
- * shell; the only variable parts are the issue number and the phase.
- */
-export class DockerAgentRuntime
-  implements
-    AgentRuntimePort,
-    AgentRunsSourcePort,
-    ExitedRunsPort,
-    RunFinisherPort
-{
+/** Read-only container inventory. Scoped mode cannot recover legacy runs. */
+export class DockerAgentInventory implements AgentRunsSourcePort, ExitedRunsPort {
+  private readonly scope: string;
+
   constructor(
-    private readonly options: DockerAgentRuntimeOptions,
-    private readonly runner: CommandRunner = execFileRunner,
-    private readonly now: () => Date = () => new Date(),
-  ) {}
+    private readonly docker: string,
+    protected readonly runner: CommandRunner = execFileRunner,
+    brokerRepositoryId?: number,
+  ) {
+    if (brokerRepositoryId !== undefined)
+      this.validateRepository(brokerRepositoryId);
+    this.scope =
+      brokerRepositoryId === undefined ? "" : String(brokerRepositoryId);
+  }
+
+  private validateRepository(id: number): void {
+    if (!Number.isSafeInteger(id) || id <= 0)
+      throw new Error("Invalid broker repository ID");
+  }
+
+  private issueFilter(): string {
+    return this.scope
+      ? `label=${AgentContainerLabel.BrokerRepository}=${this.scope}`
+      : `label=${AgentContainerLabel.Issue}`;
+  }
+
+  private finisherFilter(): string {
+    return this.scope
+      ? this.issueFilter()
+      : `label=${AgentContainerLabel.Finishes}`;
+  }
 
   async running(): Promise<readonly number[]> {
-    const output = await this.runner(this.options.docker, [
+    const output = await this.runner(this.docker, [
       "ps",
       "--filter",
-      `label=${AgentContainerLabel.Issue}`,
+      this.issueFilter(),
       "--format",
       `{{.Label "${AgentContainerLabel.Issue}"}}`,
     ]);
@@ -150,11 +168,11 @@ export class DockerAgentRuntime
 
   /** Every agent container, running or stopped. */
   async runs(): Promise<readonly AgentRun[]> {
-    const output = await this.runner(this.options.docker, [
+    const output = await this.runner(this.docker, [
       "ps",
       "--all",
       "--filter",
-      `label=${AgentContainerLabel.Issue}`,
+      this.issueFilter(),
       "--format",
       RUN_FORMAT,
     ]);
@@ -162,6 +180,56 @@ export class DockerAgentRuntime
       .split("\n")
       .map(parseRun)
       .filter((run): run is AgentRun => run !== null);
+  }
+
+  async exited(): Promise<readonly ExitedRun[]> {
+    const output = await this.runner(this.docker, [
+      "ps",
+      "--all",
+      "--filter",
+      this.issueFilter(),
+      "--filter",
+      `status=${ContainerState.Exited}`,
+      "--filter",
+      `status=${ContainerState.Dead}`,
+      "--format",
+      EXITED_FORMAT,
+    ]);
+    return output
+      .split("\n")
+      .map((line) => parseExited(line, this.scope))
+      .filter((run): run is ExitedRun => run !== null);
+  }
+
+  async finishers(): Promise<readonly string[]> {
+    const output = await this.runner(this.docker, [
+      "ps",
+      "--all",
+      "--filter",
+      this.finisherFilter(),
+      "--format",
+      `{{.Label "${AgentContainerLabel.Finishes}"}}\t{{.Label "${AgentContainerLabel.BrokerRepository}"}}`,
+    ]);
+    return output
+      .split("\n")
+      .map((line) => line.split("\t"))
+      .filter(([, repository = ""]) => repository === this.scope)
+      .map(([name = ""]) => name.trim())
+      .filter((name) => name !== "");
+  }
+}
+
+/** Legacy Docker runtime. Never recovers a broker-only container. */
+export class DockerAgentRuntime
+  extends DockerAgentInventory
+  implements AgentRuntimePort, RunFinisherPort
+{
+  constructor(
+    private readonly options: DockerAgentRuntimeOptions,
+    runner: CommandRunner = execFileRunner,
+    private readonly now: () => Date = () => new Date(),
+  ) {
+    super(options.docker, runner);
   }
 
   async start(
@@ -189,40 +257,6 @@ export class DockerAgentRuntime
       this.options.service,
       String(issue),
     ]);
-  }
-
-  async exited(): Promise<readonly ExitedRun[]> {
-    const output = await this.runner(this.options.docker, [
-      "ps",
-      "--all",
-      "--filter",
-      `label=${AgentContainerLabel.Issue}`,
-      "--filter",
-      `status=${ContainerState.Exited}`,
-      "--filter",
-      `status=${ContainerState.Dead}`,
-      "--format",
-      EXITED_FORMAT,
-    ]);
-    return output
-      .split("\n")
-      .map(parseExited)
-      .filter((run): run is ExitedRun => run !== null);
-  }
-
-  async finishers(): Promise<readonly string[]> {
-    const output = await this.runner(this.options.docker, [
-      "ps",
-      "--all",
-      "--filter",
-      `label=${AgentContainerLabel.Finishes}`,
-      "--format",
-      `{{.Label "${AgentContainerLabel.Finishes}"}}`,
-    ]);
-    return output
-      .split("\n")
-      .map((line) => line.trim())
-      .filter((name) => name !== "");
   }
 
   async finish({ issue, name }: ExitedRun): Promise<void> {
