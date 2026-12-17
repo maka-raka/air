@@ -70,10 +70,14 @@ import type { ServiceLogins } from "./trust.js";
 import { generateRecordKeys } from "../adapters/signature/record-signature.js";
 import { verifyAuditChain } from "../adapters/local/hash-chained-audit-log.js";
 import { DemoMode } from "./demo-mode.js";
+import { AgentPushResult } from "../adapters/local/agent-push-socket-client.js";
+import { runAgentPush } from "./agent-push-cli.js";
 
 export const AgentCliCommand = {
   /** Prints the issue's text, classified as instructions or data. */
   Context: "context",
+  /** Sends an exact reviewed bundle to the separately privileged broker. */
+  Push: "push",
   Start: "start",
   Block: "block",
   Report: "report",
@@ -120,6 +124,7 @@ export type TextSource = Readonly<{ text: string } | { file: string }>;
 
 export const USAGE = `Usage:
   air context <issue>
+  air push <issue> <expected-head> <reviewed-new-head>
   air start <issue>
   air block <issue> (--question <text> | --question-file <path>)
   air report <issue> <phase> (--summary <text> | --summary-file <path>) [--facts <json>]
@@ -132,7 +137,7 @@ export const USAGE = `Usage:
   air doctor [--strict]
   air audit verify <file>
 
-Options: --env-file <path> (default: .env.air when present)`;
+Options: --env-file <path> (default: .env.air when present; not for push)`;
 
 const phases: readonly string[] = Object.values(DeliveryPhase);
 const ENABLED = "true";
@@ -633,12 +638,31 @@ async function templates(args: readonly string[]): Promise<void> {
   process.exitCode = behind ? ExitCode.Rejected : ExitCode.Ok;
 }
 
+async function push(args: readonly string[]): Promise<void> {
+  const result = await runAgentPush(args, process.env, process.cwd());
+  if (result === AgentPushResult.Published) {
+    console.log("Broker reported successful publication.");
+    process.exitCode = ExitCode.Ok;
+    return;
+  }
+  if (result === AgentPushResult.Uncertain) {
+    console.error(
+      "Push outcome uncertain; reconcile remote ref before retrying.",
+    );
+    process.exitCode = ExitCode.Error;
+    return;
+  }
+  console.error("Broker request refused or busy; no automatic retry.");
+  process.exitCode = ExitCode.Rejected;
+}
+
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   if (argv[0] === AgentCliCommand.Keygen) {
     console.log(keygen(generateRecordKeys(), keyRole(argv[1])));
     return;
   }
+  if (argv[0] === AgentCliCommand.Push) return push(argv.slice(1));
   if (argv[0] === AgentCliCommand.Init) return init(argv.slice(1));
   if (argv[0] === AgentCliCommand.Templates) return templates(argv.slice(1));
   if (argv[0] === AgentCliCommand.Audit) {

@@ -2,8 +2,9 @@ import { lstat, mkdtemp, open, rm } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import type { PushRequest } from "../github/trusted-push-broker.js";
 import { BrokerFailure, type BrokerDecision } from "./trusted-push-broker.js";
+import { PushBundleProtocol } from "./push-bundle-protocol.js";
 
-export const MaxPushBundleBytes = 32 * 1024 * 1024;
+export const MaxPushBundleBytes = PushBundleProtocol.MaxBundleBytes;
 const PrivateDirectory = 0o700;
 const PrivateFile = 0o600;
 const PermissionMask = 0o777;
