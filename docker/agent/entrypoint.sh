@@ -28,6 +28,7 @@ for name in \
   AIR_OPERATOR_SIGNING_KEY \
   AIR_DEPLOY_TOKEN \
   AIR_DEPLOY_SIGNING_KEY \
+  AIR_PUSH_READ_TOKEN \
   AIR_GITHUB_APP_PRIVATE_KEY \
   AIR_GITHUB_APP_PRIVATE_KEY_PEM \
   AIR_GITHUB_APP_INSTALLATION_TOKEN \
@@ -35,6 +36,13 @@ for name in \
   GH_APP_PRIVATE_KEY; do
   [[ -z "${!name:-}" ]] || fail "privileged credential $name must not enter the agent container"
 done
+
+# Opt-in broker transport must never silently fall back to a missing socket.
+if [[ -n "${AIR_PUSH_SOCKET:-}${AIR_PUSH_REPOSITORY_ID:-}" ]]; then
+  [[ "${AIR_PUSH_REPOSITORY_ID:-}" =~ ^[1-9][0-9]*$ ]] || fail "set a positive AIR_PUSH_REPOSITORY_ID"
+  [[ "${AIR_PUSH_SOCKET:-}" = /* ]] || fail "AIR_PUSH_SOCKET must be absolute"
+  [[ -S "$AIR_PUSH_SOCKET" ]] || fail "AIR_PUSH_SOCKET must be a Unix socket"
+fi
 
 for name in AIR_REPOSITORY AIR_AGENT_LOGIN AIR_AGENT_TOKEN AIR_AGENT_SIGNING_KEY; do
   [[ -n "${!name:-}" ]] || fail "set $name"

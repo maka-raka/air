@@ -6,6 +6,7 @@ on:
       - Dockerfile
       - .dockerignore
       - compose.yaml
+      - compose.broker.yaml
       - docker/**
       - src/**
       - package.json
@@ -39,6 +40,9 @@ jobs:
 
       - name: Build agent image
         run: docker build --pull -t air-agent:ci docker/agent
+
+      - name: Trusted broker socket is isolated from the agent
+        run: bash docker/broker/smoke.sh
 
       - name: Poller refuses to start without configuration
         run: |
@@ -116,6 +120,17 @@ jobs:
           # --finish needs no Anthropic key: it fails later, on the fake token.
           test "$finish_code" -ne 0
           ! grep -q "ANTHROPIC_API_KEY" <<<"$finish"
+
+      - name: Agent rejects broker credentials and an absent broker socket
+        run: |
+          set +e
+          credential=$(docker run --rm -e AIR_PUSH_READ_TOKEN=fixture air-agent:ci 1 2>&1); credential_code=$?
+          socket=$(docker run --rm -e AIR_PUSH_REPOSITORY_ID=42 -e AIR_PUSH_SOCKET=/run/missing.sock air-agent:ci 1 2>&1); socket_code=$?
+          set -e
+          test "$credential_code" -ne 0
+          grep -q "privileged credential AIR_PUSH_READ_TOKEN" <<<"$credential"
+          test "$socket_code" -ne 0
+          grep -q "AIR_PUSH_SOCKET must be a Unix socket" <<<"$socket"
 
       - name: Agent image tools and managed settings
         run: |
