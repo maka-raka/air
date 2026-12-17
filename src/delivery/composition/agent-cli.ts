@@ -72,6 +72,8 @@ import { verifyAuditChain } from "../adapters/local/hash-chained-audit-log.js";
 import { DemoMode } from "./demo-mode.js";
 import { AgentPushResult } from "../adapters/local/agent-push-socket-client.js";
 import { runAgentPush } from "./agent-push-cli.js";
+import { AgentCommandSocketClient } from "../adapters/local/agent-command-socket-client.js";
+import type { AgentCommandReply } from "../adapters/local/agent-command-protocol.js";
 
 export const AgentCliCommand = {
   /** Prints the issue's text, classified as instructions or data. */
@@ -137,7 +139,7 @@ export const USAGE = `Usage:
   air doctor [--strict]
   air audit verify <file>
 
-Options: --env-file <path> (default: .env.air when present; not for push)`;
+Options: --env-file <path> (default: .env.air when present; not for brokered commands)`;
 
 const phases: readonly string[] = Object.values(DeliveryPhase);
 const ENABLED = "true";
@@ -356,6 +358,7 @@ export type AgentServices = Readonly<{
 export async function composeAgent(
   config: AgentConfig,
   request?: HttpRequest,
+  expectedRepositoryId?: number,
 ): Promise<AgentServices> {
   const client = new GitHubRestClient({
     owner: config.owner,
@@ -372,6 +375,11 @@ export async function composeAgent(
     "AIR_AGENT_TOKEN",
   );
   const identity = await new GitHubRepositoryHttpAdapter(client).identity();
+  if (
+    expectedRepositoryId !== undefined &&
+    identity.id !== expectedRepositoryId
+  )
+    throw new Error("Agent repository ID does not match trusted configuration");
   const state = labelStateStore(client);
   const approvers = await Promise.all(
     config.approverLogins.map((login) => users.byLogin(login)),
@@ -656,13 +664,73 @@ async function push(args: readonly string[]): Promise<void> {
   process.exitCode = ExitCode.Rejected;
 }
 
+/** Resolve file inputs only on the untrusted client, never in the broker. */
+export async function agentCommandArgs(
+  invocation: AgentInvocation,
+): Promise<readonly string[]> {
+  const prefix = [invocation.command, String(invocation.issue)];
+  if (invocation.command === AgentCliCommand.Block)
+    return [...prefix, "--question", await text(invocation.question)];
+  if (invocation.command === AgentCliCommand.Report)
+    return [
+      ...prefix,
+      invocation.phase,
+      "--summary",
+      await text(invocation.summary),
+      "--facts",
+      JSON.stringify(invocation.facts),
+    ];
+  if (invocation.command === AgentCliCommand.Gate && invocation.check)
+    return [...prefix, FLAG_CHECK];
+  return prefix;
+}
+
+/** Shared renderer and use-case dispatch for direct and brokered clients. */
+export async function executeAgentInvocation(
+  services: AgentServices,
+  invocation: AgentInvocation,
+): Promise<AgentCommandReply> {
+  if (invocation.command === AgentCliCommand.Context) {
+    const context = await services.context.read(invocation.issue);
+    return {
+      text: new AgentContextRenderer().render(context),
+      exitCode: ExitCode.Ok,
+    };
+  }
+  if (invocation.command === AgentCliCommand.Gate && invocation.check)
+    return renderPreview(await services.gate.preview(invocation.issue));
+  if (invocation.command === AgentCliCommand.Lenses) {
+    const required = await services.lenses.read(invocation.issue);
+    return {
+      text: renderLenses(required),
+      exitCode:
+        required.problems.length > 0 ? ExitCode.Rejected : ExitCode.Ok,
+    };
+  }
+  const outcome = await runAgent(services, invocation);
+  return {
+    text: render(outcome),
+    exitCode: outcome.result.ok ? ExitCode.Ok : ExitCode.Rejected,
+  };
+}
+
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
+  if (argv[0] === AgentCliCommand.Push) return push(argv.slice(1));
+  const commandSocket = process.env.AIR_AGENT_COMMAND_SOCKET;
+  if (commandSocket !== undefined) {
+    const invocation = parseAgentArgs(argv);
+    const reply = await new AgentCommandSocketClient(commandSocket).execute(
+      await agentCommandArgs(invocation),
+    );
+    console.log(reply.text);
+    process.exitCode = reply.exitCode;
+    return;
+  }
   if (argv[0] === AgentCliCommand.Keygen) {
     console.log(keygen(generateRecordKeys(), keyRole(argv[1])));
     return;
   }
-  if (argv[0] === AgentCliCommand.Push) return push(argv.slice(1));
   if (argv[0] === AgentCliCommand.Init) return init(argv.slice(1));
   if (argv[0] === AgentCliCommand.Templates) return templates(argv.slice(1));
   if (argv[0] === AgentCliCommand.Audit) {
@@ -697,29 +765,9 @@ async function main(): Promise<void> {
   const config = readAgentConfig(process.env);
   if (config.demo) console.error(config.demo.banner());
   const services = await composeAgent(config);
-  if (invocation.command === AgentCliCommand.Context) {
-    const context = await services.context.read(invocation.issue);
-    console.log(new AgentContextRenderer().render(context));
-    return;
-  }
-  if (invocation.command === AgentCliCommand.Gate && invocation.check) {
-    const preview = renderPreview(
-      await services.gate.preview(invocation.issue),
-    );
-    console.log(preview.text);
-    process.exitCode = preview.exitCode;
-    return;
-  }
-  if (invocation.command === AgentCliCommand.Lenses) {
-    const required = await services.lenses.read(invocation.issue);
-    console.log(renderLenses(required));
-    process.exitCode =
-      required.problems.length > 0 ? ExitCode.Rejected : ExitCode.Ok;
-    return;
-  }
-  const outcome = await runAgent(services, invocation);
-  console.log(render(outcome));
-  process.exitCode = outcome.result.ok ? ExitCode.Ok : ExitCode.Rejected;
+  const reply = await executeAgentInvocation(services, invocation);
+  console.log(reply.text);
+  process.exitCode = reply.exitCode;
 }
 
 if (isEntryPoint(import.meta.url))
