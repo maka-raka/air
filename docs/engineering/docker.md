@@ -177,11 +177,9 @@ rejects another issue, file flags, unknown commands, unknown report fact
 fields and concurrent requests. A disconnect or failed reply may mean
 execution occurred: reconcile issue state before retrying.
 
-This is a tested command path, not yet the default Docker agent migration.
-The legacy Compose agent still receives a token and signing key. A separate
-verified read-only checkout credential, issue-specific socket mounting,
-PR creation, migration of the agent entrypoint and a live consumer
-repository test are still required before closing #124.
+This is a tested command path. The opt-in broker-only service below uses it;
+the legacy Compose agent still receives a token and signing key. Do not
+mistake the legacy push overlay for an isolated run.
 
 ### Verified read-only checkout credentials (#124)
 
@@ -208,14 +206,69 @@ skew. Missing evidence, broader permissions, malformed data, and transport
 failure return no credential. The publisher uses a separate fixed
 Contents: write profile; the checkout path never calls that profile.
 
-The provisioner returns the verified credential in memory for a later trusted
-launcher integration; it has no CLI that prints tokens. Do not put its key in
-`.env.air` or `.env.air.agent`. Legacy containers explicitly refuse
-`AIR_AGENT_CHECKOUT_TOKEN` until the broker-only checkout runtime is wired,
-so partial configuration cannot be mistaken for migration. The production
-agent still uses its legacy token and signing key until that next deployment
-slice. No live installation token has been issued or direct push denied in
-this test suite.
+The provisioner returns the verified credential in memory; it has no CLI
+that prints tokens. Do not put its key in `.env.air` or `.env.air.agent`.
+Legacy containers explicitly refuse `AIR_AGENT_CHECKOUT_TOKEN`. No live
+installation token has been issued or direct push denied in this test suite.
+
+### Opt-in broker-only Docker agent (#124)
+
+Run from a **trusted AIR checkout**, never from the issue branch or inside
+the agent. This is a standalone manual launch, not an overlay and not the
+existing automatic launcher. Use a local Linux Docker daemon. Build the
+trusted image first and install/build AIR on the host:
+
+```bash
+npm ci && npm run build
+docker build -t air-agent:local docker/agent
+```
+
+Start separate trusted push and command brokers as described above. Provision
+`air/issue-<n>` from the trusted base beforehand and pin an AIR artifact
+that supports both transports in the consumer lockfile. Configure the
+checkout App variables above and these additional host variables:
+
+| Variable | Purpose |
+| --- | --- |
+| `AIR_REPOSITORY`, `AIR_AGENT_LOGIN` | Target repository and local commit author |
+| `AIR_PUSH_SOCKET_HOST` | Absolute canonical push.sock path (0600) |
+| `AIR_AGENT_COMMAND_SOCKET_HOST` | Absolute canonical per-issue commands.sock (0600) |
+| `AIR_BROKER_DOCKER_SOCKET` | Local Docker socket; defaults to /var/run/docker.sock |
+| `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` | Model credential for the agent |
+
+Supply credentials through a trusted process environment, not shell history.
+Use distinct private socket directories, trusted ancestors and matching
+mapped UIDs for the provisioner, brokers and agent. The operator must bind
+the command socket to the exact issue and both brokers to the same immutable
+repository ID. A connectivity check does not establish those identities.
+Use separate host environments for the checkout App and the other brokers.
+
+```bash
+node dist/src/delivery/composition/trusted-broker-agent-cli.js 42
+```
+
+The CLI checks both sockets, obtains a fresh verified checkout token, checks
+the sockets again and starts only the `broker-agent` service from
+`compose.broker-only.yaml`. Docker receives an explicit environment allowlist
+and `--env-file /dev/null`; neither legacy env files nor the checkout App key
+are inherited. No credential is placed in Docker command arguments. Only
+the individual socket files are mounted read-only, not their parents, trusted
+audit logs or the Docker socket. The unprivileged agent receives the
+short-lived Contents: read token and model credential in its environment;
+Docker administrators and code running as that agent can read them. Git uses
+a credential helper referencing the token variable, not a token value in
+Git config or a URL. The agent has no write token or signing key, and an
+absent socket, missing issue branch or expired checkout credential stops
+startup. No credentials are refreshed in place.
+
+Do not start the Compose service directly with an operator-supplied token:
+the entrypoint can check configuration and expiry, but only the trusted
+issuer verifies the token's scope. A detached start does not prove the
+session reached the task; inspect the container status and trusted broker
+audit. Recreate the agent after either broker restarts. Automatic launch,
+initial branch/PR provisioning, token renewal, migration of existing agents
+and a live consumer-repository approval/publish test remain work for #124.
+CI uses local sockets and fake Git operations, not real credentials.
 
 ## 4. Automatic agent runs
 

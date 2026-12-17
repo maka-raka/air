@@ -38,10 +38,44 @@ for name in \
   [[ -z "${!name:-}" ]] || fail "privileged credential $name must not enter the agent container"
 done
 
-# The verified checkout issuer is not yet wired into the agent runtime.
-# Refuse partial migration instead of quietly using the legacy write token.
-[[ -z "${AIR_AGENT_CHECKOUT_TOKEN:-}" ]] ||
-  fail "AIR_AGENT_CHECKOUT_TOKEN requires the broker-only checkout runtime"
+# The two modes are deliberately disjoint. Never fall back to legacy auth.
+auth_mode="${AIR_AGENT_AUTH_MODE:-legacy}"
+[[ "$auth_mode" == legacy || "$auth_mode" == broker-only ]] ||
+  fail "AIR_AGENT_AUTH_MODE must be legacy or broker-only"
+if [[ "$auth_mode" == broker-only ]]; then
+  for name in AIR_AGENT_TOKEN AIR_AGENT_SIGNING_KEY GH_TOKEN GITHUB_TOKEN; do
+    [[ -z "${!name:-}" ]] || fail "broker-only mode forbids $name"
+  done
+  for name in AIR_AGENT_CHECKOUT_TOKEN AIR_AGENT_CHECKOUT_EXPIRES_AT AIR_PUSH_REPOSITORY_ID; do
+    [[ -n "${!name:-}" ]] || fail "set $name"
+  done
+  [[ "$AIR_AGENT_CHECKOUT_EXPIRES_AT" =~ ^[1-9][0-9]{9,10}$ ]] ||
+    fail "invalid checkout credential expiry"
+  remaining=$((AIR_AGENT_CHECKOUT_EXPIRES_AT - $(date +%s)))
+  (( remaining > 0 && remaining <= 3660 )) || fail "checkout credential expired or invalid"
+  for name in AIR_PUSH_SOCKET AIR_AGENT_COMMAND_SOCKET; do
+    [[ "${!name:-}" = /* ]] || fail "$name must be absolute"
+    [[ -S "${!name}" ]] || fail "$name must be a Unix socket"
+  done
+  [[ "$AIR_PUSH_SOCKET" != "$AIR_AGENT_COMMAND_SOCKET" ]] ||
+    fail "broker sockets must be distinct"
+  # Verify the mounted listeners are reachable before touching the checkout.
+  node -e '
+    const net = require("node:net");
+    for (const path of process.argv.slice(1)) {
+      const socket = net.createConnection(path);
+      socket.setTimeout(5000, () => socket.destroy(new Error("timeout")));
+      socket.once("connect", () => socket.end());
+      socket.once("error", () => { process.exitCode = 1; });
+    }
+  ' "$AIR_PUSH_SOCKET" "$AIR_AGENT_COMMAND_SOCKET" ||
+    fail "broker socket unavailable"
+else
+  [[ -z "${AIR_AGENT_CHECKOUT_TOKEN:-}${AIR_AGENT_CHECKOUT_EXPIRES_AT:-}" ]] ||
+    fail "AIR_AGENT_CHECKOUT_TOKEN requires the broker-only checkout runtime"
+  [[ -z "${AIR_AGENT_COMMAND_SOCKET:-}" ]] ||
+    fail "AIR_AGENT_COMMAND_SOCKET requires broker-only mode"
+fi
 
 # Opt-in broker transport must never silently fall back to a missing socket.
 if [[ -n "${AIR_PUSH_SOCKET:-}${AIR_PUSH_REPOSITORY_ID:-}" ]]; then
@@ -50,9 +84,14 @@ if [[ -n "${AIR_PUSH_SOCKET:-}${AIR_PUSH_REPOSITORY_ID:-}" ]]; then
   [[ -S "$AIR_PUSH_SOCKET" ]] || fail "AIR_PUSH_SOCKET must be a Unix socket"
 fi
 
-for name in AIR_REPOSITORY AIR_AGENT_LOGIN AIR_AGENT_TOKEN AIR_AGENT_SIGNING_KEY; do
+for name in AIR_REPOSITORY AIR_AGENT_LOGIN; do
   [[ -n "${!name:-}" ]] || fail "set $name"
 done
+if [[ "$auth_mode" == legacy ]]; then
+  for name in AIR_AGENT_TOKEN AIR_AGENT_SIGNING_KEY; do
+    [[ -n "${!name:-}" ]] || fail "set $name"
+  done
+fi
 $finish || [[ -n "${ANTHROPIC_API_KEY:-}${CLAUDE_CODE_OAUTH_TOKEN:-}" ]] ||
   fail "set ANTHROPIC_API_KEY (or CLAUDE_CODE_OAUTH_TOKEN)"
 [[ "$AIR_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] ||
@@ -69,18 +108,27 @@ max_runtime="${AIR_AGENT_MAX_RUNTIME:-2h}"
 [[ "$max_runtime" =~ ^[1-9][0-9]*[smhd]?$ ]] ||
   fail "AIR_AGENT_MAX_RUNTIME must be a duration such as 90m or 2h"
 
-# gh and git act as the agent account only.
-export GH_TOKEN="$AIR_AGENT_TOKEN"
-unset GITHUB_TOKEN
-login="$(gh api user --jq .login)"
-id="$(gh api user --jq .id)"
-[[ "${login,,}" == "${AIR_AGENT_LOGIN,,}" ]] ||
-  fail "AIR_AGENT_TOKEN belongs to $login, not to AIR_AGENT_LOGIN ($AIR_AGENT_LOGIN)"
-# git pushes with the agent token; nothing is written to disk.
-git config --global credential.https://github.com.helper \
-  '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f'
-git config --global user.name "$login"
-git config --global user.email "${id}+${login}@users.noreply.github.com"
+# In broker-only mode the installation token is read-only and is used only
+# by Git's credential helper. The trusted host verifies its actual scope.
+if [[ "$auth_mode" == broker-only ]]; then
+  [[ "$AIR_AGENT_LOGIN" =~ ^[A-Za-z0-9-]+$ ]] || fail "invalid agent login"
+  export GIT_TERMINAL_PROMPT=0
+  git config --global credential.https://github.com.helper \
+    '!f() { echo username=x-access-token; echo "password=$AIR_AGENT_CHECKOUT_TOKEN"; }; f'
+  git config --global user.name "$AIR_AGENT_LOGIN"
+  git config --global user.email "${AIR_AGENT_LOGIN}@users.noreply.github.com"
+else
+  export GH_TOKEN="$AIR_AGENT_TOKEN"
+  unset GITHUB_TOKEN
+  login="$(gh api user --jq .login)"
+  id="$(gh api user --jq .id)"
+  [[ "${login,,}" == "${AIR_AGENT_LOGIN,,}" ]] ||
+    fail "AIR_AGENT_TOKEN belongs to $login, not to AIR_AGENT_LOGIN ($AIR_AGENT_LOGIN)"
+  git config --global credential.https://github.com.helper \
+    '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f'
+  git config --global user.name "$login"
+  git config --global user.email "${id}+${login}@users.noreply.github.com"
+fi
 
 repo_dir=/work/repo
 branch="air/issue-$issue"
@@ -102,6 +150,8 @@ if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
   # the session's configuration before Claude Code reads it.
   air-check-branch "$default_ref" "origin/$branch"
   git switch --track -c "$branch" "origin/$branch"
+elif [[ "$auth_mode" == broker-only ]]; then
+  fail "issue branch must be provisioned by the trusted operator"
 else
   git switch -c "$branch"
 fi
@@ -133,6 +183,10 @@ fi
 # The managed Stop hook (air-stop-hook) asks the gate about this issue.
 export AIR_ISSUE="$issue"
 prompt="${AIR_AGENT_PROMPT:-Take issue #$issue under AIR delivery control, following the air-delivery skill.}"
+
+if [[ "$auth_mode" == broker-only ]]; then
+  prompt+=" Use AIR through its command socket and npx --no air push only after exact-commit approval. Do not use direct git push or gh pr create. If a branch or PR needs provisioning, block the issue."
+fi
 
 if [[ "$mode" == headless ]]; then
   # Nobody answers a permission prompt here: Claude Code refuses what the
