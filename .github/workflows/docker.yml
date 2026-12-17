@@ -127,6 +127,7 @@ jobs:
           set +e
           credential=$(docker run --rm -e AIR_PUSH_READ_TOKEN=fixture air-agent:ci 1 2>&1); credential_code=$?
           checkout_key=$(docker run --rm -e AIR_CHECKOUT_APP_PRIVATE_KEY_PEM=fixture air-agent:ci 1 2>&1); checkout_key_code=$?
+          pr_key=$(docker run --rm -e AIR_PR_APP_PRIVATE_KEY_PEM=fixture air-agent:ci 1 2>&1); pr_key_code=$?
           checkout_token=$(docker run --rm -e AIR_AGENT_CHECKOUT_TOKEN=fixture air-agent:ci 1 2>&1); checkout_token_code=$?
           socket=$(docker run --rm -e AIR_PUSH_REPOSITORY_ID=42 -e AIR_PUSH_SOCKET=/run/missing.sock air-agent:ci 1 2>&1); socket_code=$?
           set -e
@@ -134,6 +135,8 @@ jobs:
           grep -q "privileged credential AIR_PUSH_READ_TOKEN" <<<"$credential"
           test "$checkout_key_code" -ne 0
           grep -q "privileged credential AIR_CHECKOUT_APP_PRIVATE_KEY_PEM" <<<"$checkout_key"
+          test "$pr_key_code" -ne 0
+          grep -q "privileged credential AIR_PR_APP_PRIVATE_KEY_PEM" <<<"$pr_key"
           test "$checkout_token_code" -ne 0
           grep -q "AIR_AGENT_CHECKOUT_TOKEN requires the broker-only checkout runtime" <<<"$checkout_token"
           test "$socket_code" -ne 0
