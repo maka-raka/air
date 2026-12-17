@@ -27,6 +27,7 @@ const ForbiddenCredentials = [
   "GITHUB_APP_PRIVATE_KEY",
   "GH_APP_PRIVATE_KEY",
   "AIR_AGENT_CHECKOUT_TOKEN",
+  "AIR_PR_APP_PRIVATE_KEY_PEM",
 ] as const;
 
 function id(env: Env, name: string): number {

@@ -17,8 +17,18 @@ export type GitHubAppCredentials = Readonly<{
 }>;
 
 const Permission = { Write: "write", Read: "read" } as const;
-type ContentsPermission = (typeof Permission)[keyof typeof Permission];
-const PermissionName = { Contents: "contents", Metadata: "metadata" } as const;
+type AppPermission = (typeof Permission)[keyof typeof Permission];
+type PermissionProfile = Readonly<Record<string, AppPermission>>;
+const PermissionName = { Metadata: "metadata" } as const;
+const Profiles = {
+  Push: { contents: Permission.Write },
+  Checkout: { contents: Permission.Read },
+  PullRequest: {
+    contents: Permission.Read,
+    issues: Permission.Read,
+    pull_requests: Permission.Write,
+  },
+} as const;
 const Http = { Post: "POST" } as const;
 const MIN_VALIDITY_MS = 30_000;
 const CHECKOUT_MAX_VALIDITY_MS = 61 * 60_000;
@@ -37,7 +47,7 @@ class ScopedInstallationTokenIssuer {
 
   constructor(
     private readonly credentials: GitHubAppCredentials,
-    private readonly contentsPermission: ContentsPermission,
+    private readonly permissions: PermissionProfile,
     private readonly maxValidityMs?: number,
   ) {
     const { appId, installationId, repositoryId, privateKeyPem } = credentials;
@@ -94,7 +104,7 @@ class ScopedInstallationTokenIssuer {
           },
           body: JSON.stringify({
             repository_ids: [repositoryId],
-            permissions: { contents: this.contentsPermission },
+            permissions: this.permissions,
           }),
           signal: controller.signal,
         },
@@ -127,16 +137,19 @@ class ScopedInstallationTokenIssuer {
     const repository: unknown = payload.repositories[0];
     if (!object(repository) || repository.id !== repositoryId) return null;
     if (!object(payload.permissions)) return null;
-    if (payload.permissions.contents !== this.contentsPermission) return null;
     if (!this.isScopedPermission(payload.permissions)) return null;
     return { token: payload.token, repositoryId, expiresAt };
   }
 
   private isScopedPermission(permissions: Record<string, unknown>): boolean {
+    const required = Object.entries(this.permissions).every(
+      ([name, value]) => permissions[name] === value,
+    );
+    if (!required) return false;
     return Object.entries(permissions).every(([name, value]) => {
-      if (name === PermissionName.Contents)
-        return value === this.contentsPermission;
-      return name === PermissionName.Metadata && value === Permission.Read;
+      if (name === PermissionName.Metadata) return value === Permission.Read;
+      if (!Object.hasOwn(this.permissions, name)) return false;
+      return this.permissions[name] === value;
     });
   }
 }
@@ -146,10 +159,7 @@ export class GitHubAppInstallationTokenIssuer implements GitHubAppTokenIssuer {
   private readonly issuer: ScopedInstallationTokenIssuer;
 
   constructor(credentials: GitHubAppCredentials) {
-    this.issuer = new ScopedInstallationTokenIssuer(
-      credentials,
-      Permission.Write,
-    );
+    this.issuer = new ScopedInstallationTokenIssuer(credentials, Profiles.Push);
   }
 
   issue(repositoryId: number): Promise<InstallationToken | null> {
@@ -168,7 +178,7 @@ export class GitHubAppCheckoutTokenIssuer {
   constructor(credentials: GitHubAppCredentials) {
     this.issuer = new ScopedInstallationTokenIssuer(
       credentials,
-      Permission.Read,
+      Profiles.Checkout,
       CHECKOUT_MAX_VALIDITY_MS,
     );
   }
@@ -187,6 +197,40 @@ export class GitHubAppCheckoutTokenIssuer {
       return Object.freeze(credential);
     } catch {
       // Never forward a token, key or upstream exception to the caller.
+      return null;
+    }
+  }
+}
+
+export interface PullRequestTokenIssuer {
+  issuePullRequest(repositoryId: number): Promise<InstallationToken | null>;
+}
+
+/** Dedicated trusted PR profile: no Contents: write or Issues: write. */
+export class GitHubAppPullRequestTokenIssuer implements PullRequestTokenIssuer {
+  private readonly issuer: ScopedInstallationTokenIssuer;
+
+  constructor(credentials: GitHubAppCredentials) {
+    this.issuer = new ScopedInstallationTokenIssuer(
+      credentials,
+      Profiles.PullRequest,
+      CHECKOUT_MAX_VALIDITY_MS,
+    );
+  }
+
+  async issuePullRequest(
+    repositoryId: number,
+  ): Promise<InstallationToken | null> {
+    try {
+      const credential = await this.issuer.issue(repositoryId);
+      if (!credential) return null;
+      if (
+        UnsafeCheckoutToken.test(credential.token) ||
+        credential.token.length > MAX_CHECKOUT_TOKEN_LENGTH
+      )
+        return null;
+      return Object.freeze(credential);
+    } catch {
       return null;
     }
   }
