@@ -1,0 +1,107 @@
+#!/usr/bin/env node
+import { isAbsolute, resolve } from "node:path";
+import {
+  composeAgent,
+  executeAgentInvocation,
+  readAgentConfig,
+  type AgentConfig,
+} from "./agent-cli.js";
+import { isEntryPoint, required, type Env } from "./config.js";
+import { TrustedAgentCommandRuntime } from "./trusted-agent-command-runtime.js";
+import { TrustedAgentCommandSocketServer } from "./trusted-agent-command-socket-server.js";
+
+export type TrustedAgentCommandConfig = Readonly<{
+  agent: AgentConfig;
+  repositoryId: number;
+  issue: number;
+  directory: string;
+}>;
+
+const PositiveDecimal = /^[1-9][0-9]*$/;
+const ForbiddenCredentials = [
+  "AIR_GITHUB_TOKEN",
+  "AIR_OPERATOR_SIGNING_KEY",
+  "AIR_DEPLOY_TOKEN",
+  "AIR_DEPLOY_SIGNING_KEY",
+  "AIR_PUSH_READ_TOKEN",
+  "AIR_GITHUB_APP_PRIVATE_KEY",
+  "AIR_GITHUB_APP_PRIVATE_KEY_PEM",
+  "AIR_GITHUB_APP_INSTALLATION_TOKEN",
+  "GITHUB_APP_PRIVATE_KEY",
+  "GH_APP_PRIVATE_KEY",
+  "AIR_DEMO",
+] as const;
+
+function id(env: Env, name: string): number {
+  const raw = required(env, name);
+  const value = Number(raw);
+  if (!PositiveDecimal.test(raw) || !Number.isSafeInteger(value))
+    throw new Error(`Invalid ${name}`);
+  return value;
+}
+
+function absolutePath(env: Env, name: string): string {
+  const path = required(env, name);
+  if (!isAbsolute(path) || resolve(path) !== path)
+    throw new Error(`${name} must be an absolute normalized path`);
+  return path;
+}
+
+/** Trusted process only; neither the token nor signer goes to its client. */
+export function readTrustedAgentCommandConfig(
+  env: Env,
+): TrustedAgentCommandConfig {
+  const held = ForbiddenCredentials.filter((name) => env[name]?.trim());
+  if (held.length > 0)
+    throw new Error(`Agent command broker must not hold ${held.join(", ")}`);
+  const auditLog = absolutePath(env, "AIR_AUDIT_LOG");
+  return {
+    agent: readAgentConfig({ ...env, AIR_AUDIT_LOG: auditLog }),
+    repositoryId: id(env, "AIR_AGENT_COMMAND_REPOSITORY_ID"),
+    issue: id(env, "AIR_AGENT_COMMAND_ISSUE"),
+    directory: absolutePath(env, "AIR_AGENT_COMMAND_SOCKET_DIR"),
+  };
+}
+
+export async function runTrustedAgentCommands(
+  config: TrustedAgentCommandConfig,
+  signal: AbortSignal,
+): Promise<void> {
+  const services = await composeAgent(
+    config.agent,
+    undefined,
+    config.repositoryId,
+  );
+  const runtime = new TrustedAgentCommandRuntime(config.issue, (invocation) =>
+    executeAgentInvocation(services, invocation),
+  );
+  const server = new TrustedAgentCommandSocketServer(
+    config.directory,
+    runtime,
+  );
+  if (signal.aborted) return;
+  await server.start();
+  try {
+    await new Promise<void>((resolve) => {
+      signal.addEventListener("abort", () => resolve(), { once: true });
+      if (signal.aborted) resolve();
+    });
+  } finally {
+    await server.stop();
+  }
+}
+
+async function main(): Promise<void> {
+  if (process.argv.length !== 2) throw new Error("No arguments accepted");
+  const config = readTrustedAgentCommandConfig(process.env);
+  const controller = new AbortController();
+  process.once("SIGINT", () => controller.abort());
+  process.once("SIGTERM", () => controller.abort());
+  await runTrustedAgentCommands(config, controller.signal);
+}
+
+if (isEntryPoint(import.meta.url))
+  main().catch(() => {
+    console.error("AIR agent command broker: configuration or startup failed");
+    process.exitCode = 1;
+  });
