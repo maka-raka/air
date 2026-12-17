@@ -1,69 +1,130 @@
+import { GitHubAppInstallationTokenIssuer } from "../adapters/github/github-app-installation-token-issuer.js";
+import { GitHubAppQuarantinedPublisher } from "../adapters/github/github-app-quarantined-publisher.js";
+import { GitHubFreshSeedSessionFactory } from "../adapters/github/github-fresh-seed-session-factory.js";
+import { GitHubQuarantinePushEvidenceProvider } from "../adapters/github/github-quarantine-push-evidence-provider.js";
 import {
-  GitHubAppPrivilegedWriter,
-  type GitHubAppTokenIssuer,
-} from "../adapters/github/github-app-privileged-writer.js";
-import { GitHubGraphqlAtomicRefUpdater } from "../adapters/github/github-graphql-atomic-ref-updater.js";
-import { GitHubRestClient } from "../adapters/github/github-rest-client.js";
+  GitHubRestClient,
+  type HttpRequest,
+} from "../adapters/github/github-rest-client.js";
+import type { PushRequest } from "../adapters/github/trusted-push-broker.js";
 import {
-  GitHubTrustedPushEvidenceProvider,
-  type TrustedPushApprovalPort,
-} from "../adapters/github/github-trusted-push-evidence-provider.js";
-import { TrustedPushBroker } from "../adapters/github/trusted-push-broker.js";
-import { TrustedPushSocketServer } from "./trusted-push-socket-server.js";
+  GitLeaseTransport,
+  type GitLeaseCommand,
+} from "../adapters/local/git-lease-transport.js";
+import { SignedPushApprovalStore } from "../adapters/local/signed-push-approval-store.js";
+import {
+  TrustedPushBroker,
+  type BrokerDecision,
+} from "../adapters/local/trusted-push-broker.js";
+import { TrustedPushValidationPipeline } from "../adapters/local/trusted-push-validation-pipeline.js";
+import { Ed25519RecordVerifier } from "../adapters/signature/record-signature.js";
 
 export type TrustedBrokerRuntimeOptions = Readonly<{
   owner: string;
   repo: string;
   repositoryId: number;
-  socketPath: string;
   readToken: string;
-  approvals: TrustedPushApprovalPort;
-  issuer: GitHubAppTokenIssuer;
+  quarantineRoot: string;
+  approvalDirectory: string;
+  operatorPublicKey: string;
+  appId: number;
+  installationId: number;
+  appPrivateKeyPem: string;
+}>;
+
+/** Trusted ingress resolves the bundle path; agents cannot select host paths. */
+export type TrustedBrokerInput = Readonly<{
+  bundlePath: string;
+  proposal: PushRequest;
+}>;
+
+type TrustedBrokerTransport = Readonly<{
+  request?: HttpRequest;
+  git?: GitLeaseCommand;
+  now?: () => number;
 }>;
 
 /**
- * Trusted-only composition root. Neither approval decisions nor GitHub App
- * credentials may originate from the agent. The operator must supply both
- * ports from independently authenticated, privileged infrastructure.
+ * Trusted-only composition root. No listener, agent CLI, or environment-file
+ * loading. The caller is responsible for OS isolation and trusted ingress.
+ * Never instantiate this runtime in the agent process.
  */
 export class TrustedBrokerRuntime {
-  readonly listener: TrustedPushSocketServer;
+  private readonly broker: TrustedPushBroker;
 
-  constructor(options: TrustedBrokerRuntimeOptions) {
-    if (
-      !Number.isSafeInteger(options.repositoryId) ||
-      options.repositoryId <= 0
-    ) {
-      throw new Error("Invalid repository ID");
-    }
-    if (
-      !options.socketPath.startsWith("/") ||
-      !options.socketPath.endsWith(".sock")
-    ) {
-      throw new Error("Broker socket must use an absolute .sock path");
-    }
-    const github = new GitHubRestClient({
+  constructor(
+    options: TrustedBrokerRuntimeOptions,
+    transport: TrustedBrokerTransport = {},
+  ) {
+    const repository = {
       owner: options.owner,
       repo: options.repo,
+      repositoryId: options.repositoryId,
+    };
+    const request: HttpRequest =
+      transport.request ??
+      ((url, init) => fetch(url, { ...init, redirect: "error" }));
+    const client = new GitHubRestClient({
+      ...repository,
       token: options.readToken,
+      request,
     });
-    const evidence = new GitHubTrustedPushEvidenceProvider(
-      github,
-      options.approvals,
-      options.repositoryId,
-    );
-    const updater = new GitHubGraphqlAtomicRefUpdater({
-      owner: options.owner,
-      repo: options.repo,
+    const approvals = new SignedPushApprovalStore({
+      directory: options.approvalDirectory,
+      repositoryId: repository.repositoryId,
+      verifier: Ed25519RecordVerifier.fromBase64(
+        options.operatorPublicKey,
+        "AIR_OPERATOR_PUBLIC_KEY",
+      ),
+      now: transport.now,
     });
-    const writer = new GitHubAppPrivilegedWriter(
-      options.repositoryId,
-      options.issuer,
-      updater,
+    const evidence = new GitHubQuarantinePushEvidenceProvider(
+      client,
+      approvals,
+      repository.repositoryId,
     );
-    this.listener = new TrustedPushSocketServer(
-      new TrustedPushBroker(evidence, writer),
-      options.socketPath,
+    const sessions = new GitHubFreshSeedSessionFactory(
+      {
+        ...repository,
+        root: options.quarantineRoot,
+        readToken: options.readToken,
+        request,
+      },
+      transport.git,
     );
+    const issuer = new GitHubAppInstallationTokenIssuer({
+      repositoryId: repository.repositoryId,
+      appId: options.appId,
+      installationId: options.installationId,
+      privateKeyPem: options.appPrivateKeyPem,
+      request,
+      now: transport.now,
+    });
+    const publisher = new GitHubAppQuarantinedPublisher(
+      { ...repository, request, now: transport.now },
+      issuer,
+      new GitLeaseTransport(transport.git),
+    );
+    this.broker = new TrustedPushBroker(
+      evidence,
+      sessions,
+      new TrustedPushValidationPipeline(),
+      publisher,
+    );
+  }
+
+  evaluate(input: TrustedBrokerInput): Promise<BrokerDecision> {
+    return this.broker.evaluate(this.request(input));
+  }
+
+  publish(input: TrustedBrokerInput): Promise<BrokerDecision> {
+    return this.broker.publish(this.request(input));
+  }
+
+  private request(input: TrustedBrokerInput) {
+    return {
+      bundlePath: input.bundlePath,
+      proposal: { ...input.proposal, changedPaths: [] },
+    };
   }
 }
