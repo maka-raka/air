@@ -64,7 +64,7 @@ async function main(): Promise<void> {
   const issue = readBrokerAgentIssue(process.argv.slice(2));
   const config = readBrokerAgentLaunchConfig(process.env);
   const docker = new DockerBrokerAgentRuntime(config.docker);
-  await docker.verifyTransport();
+  await docker.verifyTransport(issue);
   const issuer = new TrustedCheckoutCredentialRuntime(config.checkout);
   const credential = await issuer.issue();
   if (!credential) throw new Error("No verified checkout credential");
