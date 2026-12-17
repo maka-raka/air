@@ -89,6 +89,55 @@ CLAUDE_CODE_VERSION=2.1.318 docker compose build agent
 
 Before the first run, check the setup from this directory: `AIR_DOCTOR_TOKEN=$(gh auth token) npx --no air doctor`. It reads `.env.air` and the per-container files next to it, so it can tell whether each token belongs to its account and each signing key matches its public key ([Install](install.md), step 5).
 
+### Experimental trusted push transport (#124)
+
+The broker is a separate trusted process, not an agent command, and is **not**
+started by normal Compose or the automatic launcher. For a local Linux Docker
+host only, after reviewing the runtime boundary, build AIR from the trusted
+default branch in a directory not writable or mounted by the agent. Start
+the broker with an explicitly provisioned environment:
+
+| Variable | Purpose |
+| --- | --- |
+| `AIR_REPOSITORY`, `AIR_PUSH_REPOSITORY_ID` | Exact repository name and immutable numeric ID |
+| `AIR_PUSH_READ_TOKEN` | Separate repository-scoped read credential |
+| `AIR_OPERATOR_PUBLIC_KEY` | Verifies independently signed push approvals |
+| `AIR_GITHUB_APP_ID`, `AIR_GITHUB_APP_INSTALLATION_ID`, `AIR_GITHUB_APP_PRIVATE_KEY_PEM` | Broker-only App credentials |
+| `AIR_PUSH_SOCKET_DIR`, `AIR_PUSH_INGRESS_DIR`, `AIR_PUSH_QUARANTINE_DIR`, `AIR_PUSH_APPROVAL_DIR` | Four separate pre-created absolute directories, mode 0700, owned by the broker, under trusted ancestors |
+
+```bash
+# Only in the trusted broker process, with the above environment.
+node dist/src/delivery/composition/trusted-broker-cli.js
+```
+
+No automatic environment file loading occurs. Do not put the read token,
+App key, or installation token in a Compose env file or the launcher
+environment. Never pass the operator's signing key to the broker or agent.
+The broker binds a private `push.sock` (0600); there is no TCP listener.
+
+From a different, credential-free launcher shell, the optional overlay
+mounts only that socket file read-only, never its containing directory:
+
+```bash
+export AIR_PUSH_SOCKET_HOST=/absolute/trusted/socket/push.sock
+export AIR_PUSH_REPOSITORY_ID=42 # replace with the real repository ID
+docker compose -f compose.yaml -f compose.broker.yaml config --quiet
+```
+
+The overlay is for controlled transport testing, **not production activation**.
+A manual agent run with these Compose files receives `AIR_PUSH_SOCKET=/run/air-push.sock`
+and the repository ID. The socket must exist and the container's mapped UID
+must match the broker socket owner. Do not relax 0600/0700 or mount a directory
+to work around UID mappings. Recreate agent containers after a broker restart:
+a single-file bind mount can retain the old socket inode.
+
+The Docker smoke check exercises a real Unix socket from an unprivileged
+container with a network-disabled broker and disposable credentials. It does
+not publish to GitHub. The legacy agent token can still bypass the broker
+with direct Git pushes; removing its Contents: write permission, provisioning
+the initial issue ref, and a live end-to-end approval/publication exercise
+remain required before this is a security boundary.
+
 ## 4. Automatic agent runs
 
 The poller can request an agent run when an approver's command makes a phase ready, and a separate `air-launcher` process starts it ([ADR-0011](../architecture/adr/0011-agent-execution.md) §3–4).
