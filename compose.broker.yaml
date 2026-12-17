@@ -1,0 +1,14 @@
+# Opt-in local Linux transport integration; see docs/engineering/docker.md.
+# The broker and its credentials are provisioned separately by the operator.
+services:
+  agent:
+    environment:
+      AIR_PUSH_REPOSITORY_ID: "${AIR_PUSH_REPOSITORY_ID:?set the repository ID}"
+      AIR_PUSH_SOCKET: /run/air-push.sock
+    volumes:
+      - type: bind
+        source: "${AIR_PUSH_SOCKET_HOST:?set the absolute broker socket path}"
+        target: /run/air-push.sock
+        read_only: true
+        bind:
+          create_host_path: false
