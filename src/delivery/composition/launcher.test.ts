@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, it } from "node:test";
@@ -11,6 +11,7 @@ import {
 } from "./launcher.js";
 import type { CommandRunner } from "../adapters/local/docker-agent-runtime.js";
 import { FileAgentLaunchQueue } from "../adapters/local/file-agent-launch-queue.js";
+import { FileLaunchQueueOwnership } from "../adapters/local/file-launch-queue-ownership.js";
 import {
   FileAgentRunsSnapshot,
   agentRunsFile,
@@ -87,6 +88,19 @@ describe("readLauncherConfig", () => {
 });
 
 describe("composeLauncher", () => {
+  it("refuses a broker-owned queue before touching Docker", async (t) => {
+    const launchDir = await mkdtemp(join(tmpdir(), "air-launcher-"));
+    t.after(() => rm(launchDir, { recursive: true, force: true }));
+    await new FileLaunchQueueOwnership(launchDir, "broker-only:42").run(
+      async () => undefined,
+    );
+    const dispatcher = composeLauncher(
+      readLauncherConfig({ AIR_LAUNCH_DIR: launchDir }),
+      async () => assert.fail("legacy Docker called"),
+    );
+    await assert.rejects(dispatcher.roundOnce(), /belongs to another launcher/);
+  });
+
   it("starts queued runs through docker compose", async () => {
     const launchDir = join(await mkdtemp(join(tmpdir(), "air-launcher-")), "q");
     await new FileAgentLaunchQueue(launchDir).enqueue({
