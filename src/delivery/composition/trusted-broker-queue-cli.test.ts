@@ -1,0 +1,47 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { readBrokerQueueConfig } from "./trusted-broker-queue-cli.js";
+
+const env = {
+  AIR_REPOSITORY: "owner/repo",
+  AIR_AGENT_LOGIN: "air-bot",
+  AIR_CHECKOUT_REPOSITORY_ID: "42",
+  AIR_CHECKOUT_APP_ID: "1",
+  AIR_CHECKOUT_APP_INSTALLATION_ID: "2",
+  AIR_CHECKOUT_APP_PRIVATE_KEY_PEM: "fixture",
+  AIR_PUSH_SOCKET_HOST: "/srv/push.sock",
+  AIR_COMMAND_SOCKET_ROOT: "/srv/commands",
+  AIR_LAUNCH_DIR: "/srv/queue",
+  ANTHROPIC_API_KEY: "fixture",
+  PATH: "/usr/bin",
+  HOME: "/srv/air",
+};
+
+describe("readBrokerQueueConfig", () => {
+  it("requires explicit queue and command root", () => {
+    const config = readBrokerQueueConfig(env);
+    assert.equal(config.launchDir, "/srv/queue");
+    assert.equal(config.commandSocketRoot, "/srv/commands");
+    assert.equal(config.docker.repositoryId, 42);
+    assert.equal(config.maxRunning, 2);
+    assert.equal(config.intervalMs, 5_000);
+    assert.equal("commandSocket" in config.docker, false);
+  });
+
+  it("rejects legacy credentials and fixed command sockets", () => {
+    for (const name of [
+      "AIR_AGENT_TOKEN",
+      "AIR_AGENT_SIGNING_KEY",
+      "AIR_PR_APP_PRIVATE_KEY_PEM",
+      "GH_TOKEN",
+      "AIR_AGENT_COMMAND_SOCKET_HOST",
+    ])
+      assert.throws(() => readBrokerQueueConfig({ ...env, [name]: "fixture" }));
+  });
+
+  it("rejects missing or noncanonical paths", () => {
+    for (const name of ["AIR_LAUNCH_DIR", "AIR_COMMAND_SOCKET_ROOT"])
+      for (const value of ["", "relative", "/srv/../queue"])
+        assert.throws(() => readBrokerQueueConfig({ ...env, [name]: value }));
+  });
+});

@@ -14,14 +14,14 @@ const PositiveDecimal = /^[1-9][0-9]*$/;
 const RepositoryName = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const AgentLogin = /^[A-Za-z0-9-]+$/;
 
-function absolutePath(value: string): string {
+export function absolutePath(value: string): string {
   if (!isAbsolute(value) || resolve(value) !== value)
     throw new Error("Expected an absolute normalized path");
   return value;
 }
 
 /** Only trusted host configuration. No implicit env files or caller token. */
-export function readBrokerAgentLaunchConfig(env: Env) {
+export function readBrokerAgentBaseConfig(env: Env) {
   if (env.GH_TOKEN?.trim() || env.GITHUB_TOKEN?.trim())
     throw new Error("Unexpected GitHub credential in provisioner");
   const checkout = readTrustedCheckoutCredentialConfig(env);
@@ -33,13 +33,12 @@ export function readBrokerAgentLaunchConfig(env: Env) {
   const claudeOAuthToken = env.CLAUDE_CODE_OAUTH_TOKEN ?? "";
   if (!anthropicApiKey.trim() && !claudeOAuthToken.trim())
     throw new Error("Missing Claude credential");
-  const docker: BrokerAgentDockerOptions = {
+  const docker: Omit<BrokerAgentDockerOptions, "commandSocket"> = {
     composeFile: resolve("compose.broker-only.yaml"),
     dockerSocket: absolutePath(
       env.AIR_BROKER_DOCKER_SOCKET ?? "/var/run/docker.sock",
     ),
     pushSocket: absolutePath(required(env, "AIR_PUSH_SOCKET_HOST")),
-    commandSocket: absolutePath(required(env, "AIR_AGENT_COMMAND_SOCKET_HOST")),
     repository,
     login,
     repositoryId: checkout.repositoryId,
@@ -49,6 +48,17 @@ export function readBrokerAgentLaunchConfig(env: Env) {
     home: absolutePath(required(env, "HOME")),
   };
   return { checkout, docker };
+}
+
+export function readBrokerAgentLaunchConfig(env: Env) {
+  const config = readBrokerAgentBaseConfig(env);
+  return {
+    ...config,
+    docker: {
+      ...config.docker,
+      commandSocket: absolutePath(required(env, "AIR_AGENT_COMMAND_SOCKET_HOST")),
+    },
+  };
 }
 
 export function readBrokerAgentIssue(argv: readonly string[]): number {
