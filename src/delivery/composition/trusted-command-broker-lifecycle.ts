@@ -19,10 +19,7 @@ function validId(value: number): boolean {
 /** Lives in the trusted command service, never the Docker launcher.
  * Existing directories are not adopted or removed automatically. */
 export class TrustedCommandBrokerLifecycle {
-  private readonly active = new Map<
-    number,
-    TrustedAgentCommandSocketServer
-  >();
+  private readonly active = new Map<number, TrustedAgentCommandSocketServer>();
   private readonly busy = new Set<number>();
 
   constructor(
@@ -85,10 +82,7 @@ export class TrustedCommandBrokerLifecycle {
     );
     await server.start();
     try {
-      await new BrokerSocketIdentityClient().verify(
-        server.socketPath,
-        identity,
-      );
+      await new BrokerSocketIdentityClient().verify(server.socketPath, identity);
     } catch {
       await server.stop();
       throw new Error("Command broker readiness failed");
