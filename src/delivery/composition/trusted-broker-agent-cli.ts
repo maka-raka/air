@@ -56,7 +56,9 @@ export function readBrokerAgentLaunchConfig(env: Env) {
     ...config,
     docker: {
       ...config.docker,
-      commandSocket: absolutePath(required(env, "AIR_AGENT_COMMAND_SOCKET_HOST")),
+      commandSocket: absolutePath(
+        required(env, "AIR_AGENT_COMMAND_SOCKET_HOST"),
+      ),
     },
   };
 }
