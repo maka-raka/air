@@ -8,6 +8,7 @@ import {
 import { PublishAgentRuns } from "../application/agent-runs.js";
 import { RecoverDeadRuns } from "../application/recover-dead-runs.js";
 import { FileAgentLaunchQueue } from "../adapters/local/file-agent-launch-queue.js";
+import { FileLaunchQueueOwnership } from "../adapters/local/file-launch-queue-ownership.js";
 import {
   FileAgentRunsSnapshot,
   agentRunsFile,
@@ -48,7 +49,7 @@ type RunAccess = Readonly<{
 
 /** Trusted runtime implementing the existing queue and recovery ports.
  * No legacy adapter, raw write credential, or caller-selected socket path.
- * A single trusted dispatcher owns the queue; locking is deployment work. */
+ * The composed dispatcher coordinates access to its local queue. */
 export class TrustedBrokerQueueRuntime
   implements
     AgentRuntimePort,
@@ -141,9 +142,8 @@ export type TrustedBrokerQueueConfig = Readonly<{
   models: ReadonlyMap<string, string>;
 }>;
 
-/** Composition only: do not run against a queue owned by another launcher.
- * Activation requires exclusive queue ownership and operator-provisioned
- * issue-specific brokers. No legacy credentials or service are selected. */
+/** Composition only: activation requires operator-provisioned issue-specific
+ * brokers and a dedicated queue. No legacy credentials or service are selected. */
 export function composeTrustedBrokerQueue(
   config: TrustedBrokerQueueConfig,
 ): LauncherRound {
@@ -177,12 +177,17 @@ export function composeTrustedBrokerQueue(
     runtime,
     new FileAgentRunsSnapshot(agentRunsFile(launchDir)),
   );
+  const ownership = new FileLaunchQueueOwnership(
+    launchDir,
+    `broker-only:${config.docker.repositoryId}`,
+  );
   return {
-    roundOnce: async () => {
-      const recovered = await recovery.recoverOnce();
-      const dispatched = await dispatcher.dispatchOnce();
-      await publisher.publishOnce();
-      return { dispatched, recovered };
-    },
+    roundOnce: () =>
+      ownership.run(async () => {
+        const recovered = await recovery.recoverOnce();
+        const dispatched = await dispatcher.dispatchOnce();
+        await publisher.publishOnce();
+        return { dispatched, recovered };
+      }),
   };
 }

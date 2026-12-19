@@ -9,6 +9,7 @@ import {
 } from "../application/agent-launch.js";
 import type { DispatchResult } from "../application/agent-launch.js";
 import { FileAgentLaunchQueue } from "../adapters/local/file-agent-launch-queue.js";
+import { FileLaunchQueueOwnership } from "../adapters/local/file-launch-queue-ownership.js";
 import { DockerAgentRuntime } from "../adapters/local/docker-agent-runtime.js";
 import {
   FileAgentRunsSnapshot,
@@ -140,13 +141,15 @@ export function composeLauncher(
     new FileAgentRunsSnapshot(agentRunsFile(launchDir)),
   );
   const recovery = new RecoverDeadRuns(runtime, runtime);
+  const ownership = new FileLaunchQueueOwnership(launchDir, "legacy");
   return {
-    roundOnce: async () => {
-      const recovered = await recovery.recoverOnce();
-      const dispatched = await dispatcher.dispatchOnce();
-      await publisher.publishOnce();
-      return { dispatched, recovered };
-    },
+    roundOnce: () =>
+      ownership.run(async () => {
+        const recovered = await recovery.recoverOnce();
+        const dispatched = await dispatcher.dispatchOnce();
+        await publisher.publishOnce();
+        return { dispatched, recovered };
+      }),
   };
 }
 
