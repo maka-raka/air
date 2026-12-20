@@ -10,6 +10,7 @@ const env = {
   AIR_CHECKOUT_APP_INSTALLATION_ID: "2",
   AIR_CHECKOUT_APP_PRIVATE_KEY_PEM: "fixture",
   AIR_PUSH_SOCKET_HOST: "/srv/push.sock",
+  AIR_COMMAND_CONTROL_DIR: "/srv/control",
   AIR_COMMAND_SOCKET_ROOT: "/srv/commands",
   AIR_LAUNCH_DIR: "/srv/queue",
   ANTHROPIC_API_KEY: "fixture",
@@ -22,6 +23,7 @@ describe("readBrokerQueueConfig", () => {
     const config = readBrokerQueueConfig(env);
     assert.equal(config.launchDir, "/srv/queue");
     assert.equal(config.commandSocketRoot, "/srv/commands");
+    assert.equal(config.commandControlDir, "/srv/control");
     assert.equal(config.docker.repositoryId, 42);
     assert.equal(config.maxRunning, 2);
     assert.equal(config.intervalMs, 5_000);
@@ -39,8 +41,19 @@ describe("readBrokerQueueConfig", () => {
       assert.throws(() => readBrokerQueueConfig({ ...env, [name]: "fixture" }));
   });
 
+  it("rejects overlapping command and management directories", () => {
+    for (const path of ["/srv/commands", "/srv/commands/control", "/srv"])
+      assert.throws(() =>
+        readBrokerQueueConfig({ ...env, AIR_COMMAND_CONTROL_DIR: path }),
+      );
+  });
+
   it("rejects missing or noncanonical paths", () => {
-    for (const name of ["AIR_LAUNCH_DIR", "AIR_COMMAND_SOCKET_ROOT"])
+    for (const name of [
+      "AIR_LAUNCH_DIR",
+      "AIR_COMMAND_SOCKET_ROOT",
+      "AIR_COMMAND_CONTROL_DIR",
+    ])
       for (const value of ["", "relative", "/srv/../queue"])
         assert.throws(() => readBrokerQueueConfig({ ...env, [name]: value }));
   });

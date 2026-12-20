@@ -1,5 +1,9 @@
 import { join, resolve } from "node:path";
 import {
+  CommandBrokerControlClient,
+  requireSeparateControlRoot,
+} from "../adapters/local/command-broker-control.js";
+import {
   AgentModelPolicy,
   DispatchAgentLaunches,
   type AgentLaunch,
@@ -40,6 +44,8 @@ type Runtime = Pick<
   "verifyTransport" | "startRun" | "finishRun"
 >;
 
+type Provisioner = Readonly<{ ensure(issue: number): Promise<void> }>;
+
 type Issuer = Readonly<{ issue(): Promise<CheckoutCredential | null> }>;
 
 type RunAccess = Readonly<{
@@ -62,6 +68,7 @@ export class TrustedBrokerQueueRuntime
     private readonly runtimeForIssue: (issue: number) => Runtime,
     private readonly issuer: Issuer,
     private readonly maxRunning: number,
+    private readonly provisioner: Provisioner,
   ) {
     if (!Number.isSafeInteger(maxRunning) || maxRunning <= 0)
       throw new Error("Invalid broker-only capacity");
@@ -125,6 +132,7 @@ export class TrustedBrokerQueueRuntime
     const running = await this.inventory.running();
     if (running.includes(issue)) throw new Error("Issue already running");
     if (running.length >= this.maxRunning) throw new Error("At capacity");
+    await this.provisioner.ensure(issue);
     const runtime = this.runtimeForIssue(issue);
     await runtime.verifyTransport(issue);
     const credential = await this.issuer.issue();
@@ -137,20 +145,23 @@ export type TrustedBrokerQueueConfig = Readonly<{
   docker: Omit<BrokerAgentDockerOptions, "commandSocket">;
   checkout: TrustedCheckoutCredentialConfig;
   commandSocketRoot: string;
+  commandControlDir: string;
   launchDir: string;
   maxRunning: number;
   models: ReadonlyMap<string, string>;
 }>;
 
-/** Composition only: activation requires operator-provisioned issue-specific
- * brokers and a dedicated queue. No legacy credentials or service are selected. */
+/** Opt-in composition: requires a separate trusted lifecycle service and
+ * a dedicated queue. No legacy credentials or service are selected. */
 export function composeTrustedBrokerQueue(
   config: TrustedBrokerQueueConfig,
 ): LauncherRound {
   if (config.checkout.repositoryId !== config.docker.repositoryId)
     throw new Error("Checkout repository mismatch");
-  if (resolve(config.commandSocketRoot) !== config.commandSocketRoot)
-    throw new Error("Noncanonical command socket root");
+  requireSeparateControlRoot(
+    config.commandSocketRoot,
+    config.commandControlDir,
+  );
   const launchDir = resolve(config.launchDir);
   const runtime = new TrustedBrokerQueueRuntime(
     brokerAgentInventory(config.docker),
@@ -165,6 +176,10 @@ export function composeTrustedBrokerQueue(
       }),
     new TrustedCheckoutCredentialRuntime(config.checkout),
     config.maxRunning,
+    new CommandBrokerControlClient(
+      config.commandControlDir,
+      config.docker.repositoryId,
+    ),
   );
   const dispatcher = new DispatchAgentLaunches(
     new FileAgentLaunchQueue(launchDir),

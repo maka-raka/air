@@ -31,6 +31,21 @@ model {
     agentContainer = process 'Agent container' {
       description 'One per issue run: a fresh checkout, Claude Code and the agent CLI'
     }
+    brokerQueue = process 'Broker-only queue launcher' {
+      description 'Scoped inventory, exclusive queue ownership and read-only checkout credential provisioning; no command signing key'
+    }
+    commandService = process 'Trusted command lifecycle service' {
+      description 'Owns command credential and signer; manages private per-issue listeners through a host-only management socket'
+    }
+    pushBroker = process 'Trusted push broker' {
+      description 'Separate trusted validation and publication boundary'
+    }
+    brokerAgent = process 'Broker-only agent' {
+      description 'Read-only checkout, Claude Code and issue command/push sockets; no host management socket'
+    }
+    brokerQueueDir = store 'Dedicated broker queue' {
+      description 'Exclusive repository-scoped launch requests and run snapshot'
+    }
     console = process 'Console (air-ui)' {
       description 'Read-only board, issue pages, agent runs and audit on localhost'
     }
@@ -55,6 +70,15 @@ model {
   air.agentContainer -> air.agentCli 'Runs'
   air.agentCli -> github 'Signed records and transitions as the agent'
 
+  air.brokerQueue -> air.brokerQueueDir 'Owns queue rounds'
+  air.brokerQueue -> air.commandService 'Ensure issue listener via private lifecycle socket'
+  air.brokerQueue -> air.brokerAgent 'Starts only after broker identity checks'
+  air.brokerAgent -> air.commandService 'Issue-scoped command socket'
+  air.brokerAgent -> air.pushBroker 'Scoped push socket'
+  air.commandService -> github 'Signed issue commands'
+  air.pushBroker -> github 'Validated publication'
+  air.brokerAgent -> runtime 'Runs Claude Code'
+
   cicd -> air.deployReporter 'Runs after each deploy job'
   air.deployReporter -> github 'Signed deployment transitions as the deployer'
 
@@ -64,6 +88,19 @@ model {
 }
 
 views {
+  view air_broker_runtime {
+    title 'AI Relay — Opt-in broker-only runtime'
+    include
+      github,
+      runtime,
+      air.brokerQueue,
+      air.brokerQueueDir,
+      air.brokerAgent,
+      air.commandService,
+      air.pushBroker
+    autoLayout TopBottom
+  }
+
   view air_runtime {
     title 'AI Relay — Runtime processes'
     include

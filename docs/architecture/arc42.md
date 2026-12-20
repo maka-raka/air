@@ -30,6 +30,7 @@ Quality scenarios and metrics remain to be defined in §10.
 - **ADRs** record significant decisions and alternatives.
 - GitHub Issues, comments and labels represent delivery state in the MVP. Labels are not transactional: concurrent writes are detected, not prevented ([ADR-0002](adr/0002-github-labels-as-mvp-delivery-state.md)).
 - Claude Code runs on the agent's own account, started by a person or, opt-in, by `air-launcher` after an approved transition ([ADR-0011](adr/0011-agent-execution.md)). Autonomous CI execution is out of scope.
+- The opt-in broker-only queue uses a separate, repository-scoped command service to provision private per-issue sockets. The launcher holds no command token or signing key, and the agent cannot access the host management socket. Per-issue retirement remains operator-controlled pending recovery reconciliation; see the [runtime guide](../engineering/docker.md#opt-in-command-broker-lifecycle-service).
 - No agent performs merge, deploy, mitigation or issue closure.
 - Domain rules do not depend on LLM providers, GitHub APIs, MCP, or GCP SDKs.
 - Data read-only access must be enforced through permissions, not only tool prompts.

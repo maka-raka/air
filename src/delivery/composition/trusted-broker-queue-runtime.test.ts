@@ -22,6 +22,7 @@ class Fixture {
   exited: readonly ExitedRun[] = [dead];
   finishers: readonly string[] = [];
   failSocket = false;
+  failProvisioning = false;
   readonly runtime = new TrustedBrokerQueueRuntime(
     {
       running: async () => this.running,
@@ -49,6 +50,12 @@ class Fixture {
       },
     },
     2,
+    {
+      ensure: async (issue) => {
+        this.calls.push(["ensure", issue]);
+        if (this.failProvisioning) throw new Error("private fixture");
+      },
+    },
   );
 }
 
@@ -58,6 +65,7 @@ describe("TrustedBrokerQueueRuntime", () => {
     await fixture.runtime.start(launch, "claude-opus-5-5");
 
     assert.deepEqual(fixture.calls, [
+      ["ensure", 7],
       ["verify", 7],
       ["issue"],
       ["start", launch, credential, "claude-opus-5-5"],
@@ -71,7 +79,21 @@ describe("TrustedBrokerQueueRuntime", () => {
     await assert.rejects(fixture.runtime.start(launch, null), {
       message: "Broker-only launch refused",
     });
-    assert.deepEqual(fixture.calls, [["verify", 7]]);
+    assert.deepEqual(fixture.calls, [
+      ["ensure", 7],
+      ["verify", 7],
+    ]);
+  });
+
+  it("refuses dispatch and recovery when lifecycle provisioning is unavailable", async () => {
+    const fixture = new Fixture();
+    fixture.failProvisioning = true;
+    await assert.rejects(fixture.runtime.start(launch, null), /refused/);
+    await assert.rejects(fixture.runtime.finish(dead), /refused/);
+    assert.deepEqual(fixture.calls, [
+      ["ensure", 7],
+      ["ensure", 7],
+    ]);
   });
 
   it("refuses busy and full inventory before obtaining credentials", async () => {
@@ -93,6 +115,7 @@ describe("TrustedBrokerQueueRuntime", () => {
     await fixture.runtime.finish(dead);
 
     assert.deepEqual(fixture.calls, [
+      ["ensure", 7],
       ["verify", 7],
       ["issue"],
       ["finish", dead, credential],

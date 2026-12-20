@@ -5,15 +5,24 @@ import {
   absolutePath,
   readBrokerAgentBaseConfig,
 } from "./trusted-broker-agent-cli.js";
+import { requireSeparateControlRoot } from "../adapters/local/command-broker-control.js";
 import { composeTrustedBrokerQueue } from "./trusted-broker-queue-runtime.js";
 
 export function readBrokerQueueConfig(env: Env) {
   if (env.AIR_AGENT_COMMAND_SOCKET_HOST?.trim())
     throw new Error("Queue launcher requires issue-specific command sockets");
   const base = readBrokerAgentBaseConfig(env);
+  const commandSocketRoot = absolutePath(
+    required(env, "AIR_COMMAND_SOCKET_ROOT"),
+  );
+  const commandControlDir = absolutePath(
+    required(env, "AIR_COMMAND_CONTROL_DIR"),
+  );
+  requireSeparateControlRoot(commandSocketRoot, commandControlDir);
   return {
     ...base,
-    commandSocketRoot: absolutePath(required(env, "AIR_COMMAND_SOCKET_ROOT")),
+    commandSocketRoot,
+    commandControlDir,
     launchDir: absolutePath(required(env, "AIR_LAUNCH_DIR")),
     maxRunning: positiveInteger(env, "AIR_AGENT_MAX", 2),
     intervalMs: positiveInteger(env, "AIR_LAUNCH_INTERVAL_MS", 5_000),

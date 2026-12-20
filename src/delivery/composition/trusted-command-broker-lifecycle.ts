@@ -7,6 +7,7 @@ import type { AgentInvocation } from "./agent-cli.js";
 import { TrustedAgentCommandRuntime } from "./trusted-agent-command-runtime.js";
 import { TrustedAgentCommandSocketServer } from "./trusted-agent-command-socket-server.js";
 
+const Rejected = "rejected";
 const PrivateDirectory = 0o700;
 const PermissionMask = 0o777;
 
@@ -26,7 +27,9 @@ export class TrustedCommandBrokerLifecycle {
     private readonly root: string,
     private readonly repositoryId: number,
     private readonly execute: Execute,
+    private readonly maxActive = 32,
   ) {
+    if (!validId(maxActive)) throw new Error("Invalid broker capacity");
     if (!validId(repositoryId)) throw new Error("Invalid repository");
     if (!isAbsolute(root) || resolve(root) !== root)
       throw new Error("Invalid command broker root");
@@ -36,10 +39,43 @@ export class TrustedCommandBrokerLifecycle {
     this.reserve(issue);
     try {
       if (this.active.has(issue)) throw new Error("Broker already active");
-      return await this.create(issue);
+      return await this.createWithinCapacity(issue);
     } finally {
       this.busy.delete(issue);
     }
+  }
+
+  async ensure(issue: number): Promise<string> {
+    this.reserve(issue);
+    try {
+      const server = this.active.get(issue);
+      if (!server) return await this.createWithinCapacity(issue);
+      await this.verifyRoot();
+      await new BrokerSocketIdentityClient().verify(server.socketPath, {
+        kind: BrokerKind.Command,
+        repositoryId: this.repositoryId,
+        issue,
+      });
+      return server.socketPath;
+    } finally {
+      this.busy.delete(issue);
+    }
+  }
+
+  /** Only after control ingress closes and the operator has quiesced agents. */
+  async stopAll(): Promise<void> {
+    const results = await Promise.allSettled(
+      [...this.active.keys()].map((issue) => this.stop(issue)),
+    );
+    if (results.some((result) => result.status === Rejected))
+      throw new Error("Command broker shutdown incomplete");
+  }
+
+  private async createWithinCapacity(issue: number): Promise<string> {
+    const pending = [...this.busy].filter((id) => !this.active.has(id));
+    if (this.active.size + pending.length > this.maxActive)
+      throw new Error("Command broker capacity exhausted");
+    return this.create(issue);
   }
 
   /** Caller must first establish that no agent uses this socket. */
