@@ -52,9 +52,7 @@ function absolutePath(env: Env, name: string): string {
 }
 
 /** Trusted process only; neither the token nor signer goes to its client. */
-export function readTrustedAgentCommandConfig(
-  env: Env,
-): TrustedAgentCommandConfig {
+export function readTrustedAgentCommandBaseConfig(env: Env) {
   const held = ForbiddenCredentials.filter((name) => env[name]?.trim());
   if (held.length > 0)
     throw new Error(`Agent command broker must not hold ${held.join(", ")}`);
@@ -62,6 +60,14 @@ export function readTrustedAgentCommandConfig(
   return {
     agent: readAgentConfig({ ...env, AIR_AUDIT_LOG: auditLog }),
     repositoryId: id(env, "AIR_AGENT_COMMAND_REPOSITORY_ID"),
+  };
+}
+
+export function readTrustedAgentCommandConfig(
+  env: Env,
+): TrustedAgentCommandConfig {
+  return {
+    ...readTrustedAgentCommandBaseConfig(env),
     issue: id(env, "AIR_AGENT_COMMAND_ISSUE"),
     directory: absolutePath(env, "AIR_AGENT_COMMAND_SOCKET_DIR"),
   };

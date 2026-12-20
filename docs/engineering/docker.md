@@ -280,9 +280,57 @@ sockets at `<commandSocketRoot>/issue-<n>/commands.sock`. New containers
 carry `air.agent.broker-repository=<id>`; the legacy watchdog ignores them,
 and the scoped watchdog ignores legacy and other repository containers.
 Recreate older manual broker-only containers to apply the new labels.
-There is deliberately no automatic executable or default cutover yet:
-exclusive queue ownership and broker provisioning must precede activation.
-CI uses local sockets and fake Git operations, not real credentials.
+There is no default cutover: use the explicit broker-only queue CLI with
+exclusive queue ownership. CI uses local sockets and fake Git operations,
+not real credentials.
+
+### Opt-in command broker lifecycle service
+
+From the trusted AIR build, run a **separate** command service process:
+
+```bash
+node dist/src/delivery/composition/trusted-command-broker-service-cli.js
+```
+
+Use the trusted command credential configuration above, without
+`AIR_AGENT_COMMAND_ISSUE` or `AIR_AGENT_COMMAND_SOCKET_DIR`. Configure both
+the service and broker-only queue launcher with these non-secret settings:
+
+| Variable | Purpose |
+| --- | --- |
+| `AIR_COMMAND_SOCKET_ROOT` | Canonical owner-only (0700) directory for per-issue sockets |
+| `AIR_COMMAND_CONTROL_DIR` | Separate canonical owner-only (0700) management directory |
+| `AIR_COMMAND_BROKER_MAX` | Service only: maximum provisioned listeners (default 32) |
+
+Use the same immutable repository ID for the service and checkout issuer.
+Configure distinct private directories with trusted ancestors. Keep the
+command token/signing key in the command service, and checkout credentials
+in the separate queue launcher. Neither the management socket nor its
+directory may be mounted in an agent. Only the issue command socket and
+separate push socket are mounted.
+
+Start the command service before the queue launcher:
+
+```bash
+node dist/src/delivery/composition/trusted-broker-queue-cli.js
+```
+
+Under exclusive queue ownership, the launcher asks the owner-only
+`lifecycle.sock` for an issue listener before checking both broker identities
+and requesting a read-only checkout credential. The control request carries
+only the configured repository and issue IDs, not credentials or paths.
+A repeat verifies a listener owned by the current service; existing unknown
+directories are never adopted. Unavailability, mismatch and capacity
+exhaustion refuse dispatch and recovery without launching an agent.
+
+This slice deliberately retains provisioned sockets for recovery. Stop
+the queue launcher and quiesce all agents/finishers before signalling the
+command service to stop; it closes management ingress and drains owned
+listeners. Do not automatically restart the service after a crash: inspect
+stale directories/containers and reconcile manually before removing stale
+state. Automatic per-issue retirement requires a separate inventory and
+recovery reconciliation contract. No live-run or default activation is
+enabled by this change.
 
 ### Trusted initial issue branch provisioning
 
