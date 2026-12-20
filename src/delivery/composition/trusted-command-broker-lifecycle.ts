@@ -82,7 +82,10 @@ export class TrustedCommandBrokerLifecycle {
     );
     await server.start();
     try {
-      await new BrokerSocketIdentityClient().verify(server.socketPath, identity);
+      await new BrokerSocketIdentityClient().verify(
+        server.socketPath,
+        identity,
+      );
     } catch {
       await server.stop();
       throw new Error("Command broker readiness failed");
