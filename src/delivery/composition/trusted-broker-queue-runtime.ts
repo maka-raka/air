@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { join, resolve } from "node:path";
 import {
   CommandBrokerControlClient,
@@ -37,14 +38,20 @@ import type { CheckoutCredential } from "../adapters/github/github-app-installat
 
 type Inventory = Pick<AgentRuntimePort, "running"> &
   AgentRunsSourcePort &
-  ExitedRunsPort;
+  ExitedRunsPort &
+  Readonly<{ retainedIssues(): Promise<readonly number[]> }>;
 
 type Runtime = Pick<
   DockerBrokerAgentRuntime,
   "verifyTransport" | "startRun" | "finishRun"
 >;
 
-type Provisioner = Readonly<{ ensure(issue: number): Promise<void> }>;
+type Provisioner = Readonly<{
+  ensure(issue: number, attempt: string): Promise<void>;
+  confirm(issue: number, attempt: string): Promise<void>;
+  beginReconciliation(snapshot: string): Promise<void>;
+  reconcile(snapshot: string, retained: readonly number[]): Promise<void>;
+}>;
 
 type Issuer = Readonly<{ issue(): Promise<CheckoutCredential | null> }>;
 
@@ -69,6 +76,7 @@ export class TrustedBrokerQueueRuntime
     private readonly issuer: Issuer,
     private readonly maxRunning: number,
     private readonly provisioner: Provisioner,
+    private readonly newAttempt: () => string = randomUUID,
   ) {
     if (!Number.isSafeInteger(maxRunning) || maxRunning <= 0)
       throw new Error("Invalid broker-only capacity");
@@ -91,21 +99,45 @@ export class TrustedBrokerQueueRuntime
   }
 
   async start(launch: AgentLaunch, model: string | null): Promise<void> {
+    const attempt = this.newAttempt();
     try {
-      const access = await this.access(launch.issue);
+      const access = await this.access(launch.issue, attempt);
       await access.runtime.startRun(launch, access.credential, model);
+      await this.confirmLaunch(launch.issue, attempt);
     } catch {
       throw new Error("Broker-only launch refused");
     }
   }
 
   async finish(run: ExitedRun): Promise<void> {
+    const attempt = this.newAttempt();
     try {
       if (!(await this.recoverable(run))) throw new Error("Not recoverable");
-      const access = await this.access(run.issue);
+      const access = await this.access(run.issue, attempt);
       await access.runtime.finishRun(run, access.credential);
+      await this.confirmLaunch(run.issue, attempt);
     } catch {
       throw new Error("Broker-only recovery refused");
+    }
+  }
+
+  /** Called before recovery and dispatch under the same queue round lock. */
+  async reconcile(): Promise<void> {
+    const snapshot = this.newAttempt();
+    await this.provisioner.beginReconciliation(snapshot);
+    await this.provisioner.reconcile(
+      snapshot,
+      await this.inventory.retainedIssues(),
+    );
+  }
+
+  private async confirmLaunch(issue: number, attempt: string): Promise<void> {
+    try {
+      await this.provisioner.confirm(issue, attempt);
+    } catch {
+      // A successful launch must not be reported as failed because the
+      // retirement acknowledgement was lost. The service retains uncertainty.
+      console.error("AIR broker retirement confirmation unavailable");
     }
   }
 
@@ -126,13 +158,13 @@ export class TrustedBrokerQueueRuntime
     );
   }
 
-  private async access(issue: number): Promise<RunAccess> {
+  private async access(issue: number, attempt: string): Promise<RunAccess> {
     if (!Number.isSafeInteger(issue) || issue <= 0)
       throw new Error("Invalid issue");
     const running = await this.inventory.running();
     if (running.includes(issue)) throw new Error("Issue already running");
     if (running.length >= this.maxRunning) throw new Error("At capacity");
-    await this.provisioner.ensure(issue);
+    await this.provisioner.ensure(issue, attempt);
     const runtime = this.runtimeForIssue(issue);
     await runtime.verifyTransport(issue);
     const credential = await this.issuer.issue();
@@ -199,6 +231,7 @@ export function composeTrustedBrokerQueue(
   return {
     roundOnce: () =>
       ownership.run(async () => {
+        await runtime.reconcile();
         const recovered = await recovery.recoverOnce();
         const dispatched = await dispatcher.dispatchOnce();
         await publisher.publishOnce();

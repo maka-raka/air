@@ -6,11 +6,32 @@ import { StatusCodes } from "http-status-codes";
 export const CommandBrokerControl = {
   Method: "POST",
   Socket: "lifecycle.sock",
-  Path: /^\/v1\/ensure\/([1-9][0-9]*)\/([1-9][0-9]*)$/,
+  Path: /^\/v2\/(ensure|confirm)\/([1-9][0-9]*)\/([1-9][0-9]*)\/([a-f0-9-]{36})$/,
+  ReconcilePath: /^\/v2\/(snapshot|reconcile)\/([1-9][0-9]*)\/([a-f0-9-]{36})$/,
+  Snapshot: "snapshot",
+  MaxSnapshotBytes: 65536,
+  Ensure: "ensure",
+  Confirm: "confirm",
 } as const;
+
+export function validLaunchAttempt(value: string): boolean {
+  return /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(
+    value,
+  );
+}
 
 export function validControlId(id: number): boolean {
   return Number.isSafeInteger(id) && id > 0;
+}
+
+/** A malformed inventory must never become an empty retention set. */
+export function retainedIssueIds(value: unknown): readonly number[] {
+  if (!Array.isArray(value)) throw new Error("Invalid retention snapshot");
+  if (!value.every((id) => typeof id === "number" && validControlId(id)))
+    throw new Error("Invalid retention issue");
+  if (new Set(value).size !== value.length)
+    throw new Error("Duplicate retention issue");
+  return value as number[];
 }
 
 export function requireSeparateControlRoot(
@@ -49,8 +70,35 @@ export class CommandBrokerControlClient {
       throw new Error("Invalid control directory");
   }
 
-  async ensure(issue: number): Promise<void> {
-    if (!validControlId(issue)) throw new Error("Invalid issue");
+  async ensure(issue: number, attempt: string): Promise<void> {
+    if (!validControlId(issue) || !validLaunchAttempt(attempt))
+      throw new Error("Invalid launch identity");
+    await this.call(`/v2/ensure/${this.repositoryId}/${issue}/${attempt}`, "");
+  }
+
+  async confirm(issue: number, attempt: string): Promise<void> {
+    if (!validControlId(issue) || !validLaunchAttempt(attempt))
+      throw new Error("Invalid launch identity");
+    await this.call(`/v2/confirm/${this.repositoryId}/${issue}/${attempt}`, "");
+  }
+
+  async beginReconciliation(snapshot: string): Promise<void> {
+    if (!validLaunchAttempt(snapshot)) throw new Error("Invalid snapshot ID");
+    await this.call(`/v2/snapshot/${this.repositoryId}/${snapshot}`, "");
+  }
+
+  async reconcile(
+    snapshot: string,
+    retained: readonly number[],
+  ): Promise<void> {
+    if (!validLaunchAttempt(snapshot)) throw new Error("Invalid snapshot ID");
+    const body = JSON.stringify(retainedIssueIds(retained));
+    if (Buffer.byteLength(body) > CommandBrokerControl.MaxSnapshotBytes)
+      throw new Error("Retention snapshot too large");
+    await this.call(`/v2/reconcile/${this.repositoryId}/${snapshot}`, body);
+  }
+
+  private async call(path: string, body: string): Promise<void> {
     await verifyControlDirectory(this.directory);
     const socket = join(this.directory, CommandBrokerControl.Socket);
     const info = await lstat(socket);
@@ -60,17 +108,20 @@ export class CommandBrokerControlClient {
       throw new Error("Control socket must be private");
     if ((await realpath(socket)) !== socket)
       throw new Error("Control socket must be canonical");
-    await this.send(socket, issue);
+    await this.send(socket, path, body);
   }
 
-  private send(socketPath: string, issue: number): Promise<void> {
+  private send(socketPath: string, path: string, body: string): Promise<void> {
     return new Promise((resolve, reject) => {
       const call = request(
         {
           socketPath,
           method: CommandBrokerControl.Method,
-          path: `/v1/ensure/${this.repositoryId}/${issue}`,
-          headers: { "Content-Length": 0, Connection: "close" },
+          path,
+          headers: {
+            "Content-Length": Buffer.byteLength(body),
+            Connection: "close",
+          },
         },
         (response) => {
           response.resume();
@@ -93,7 +144,7 @@ export class CommandBrokerControlClient {
       );
       call.once("error", reject);
       call.once("close", () => clearTimeout(timer));
-      call.end();
+      call.end(body);
     });
   }
 }

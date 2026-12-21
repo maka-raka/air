@@ -323,14 +323,32 @@ A repeat verifies a listener owned by the current service; existing unknown
 directories are never adopted. Unavailability, mismatch and capacity
 exhaustion refuse dispatch and recovery without launching an agent.
 
-This slice deliberately retains provisioned sockets for recovery. Stop
-the queue launcher and quiesce all agents/finishers before signalling the
-command service to stop; it closes management ingress and drains owned
-listeners. Do not automatically restart the service after a crash: inspect
-stale directories/containers and reconcile manually before removing stale
-state. Automatic per-issue retirement requires a separate inventory and
-recovery reconciliation contract. No live-run or default activation is
-enabled by this change.
+The launcher and command service use management protocol v2: upgrade both
+together (older management requests are refused). The launcher generates
+a fresh launch attempt ID and acknowledges it only after Docker reports
+a successful start, including recovery finishers. Lost acknowledgements,
+failed or ambiguous launches retain the listener; a newer successful
+attempt cannot erase earlier uncertainty.
+
+Before dispatch or recovery, while holding the same exclusive queue
+round lock, the launcher obtains a one-use snapshot marker and reads
+the repository-scoped **all-container** inventory. A malformed or
+unavailable inventory refuses the round; a stale or replayed snapshot
+cannot retire a listener. Only a listener with confirmed launch evidence
+and no remaining container for its issue can be retired. All container
+states, including stopped agents and finishers, retain the listener.
+No Docker containers are deleted automatically: an operator must
+reconcile failed runs before pruning their containers. Do not use manual
+launches or another queue for this repository/socket root concurrently.
+
+Stop the queue launcher and quiesce all agents/finishers before
+signalling the command service to stop; it closes management ingress
+and drains owned listeners. Do not automatically restart it after a
+crash: inspect stale directories and containers, and reconcile manually
+before removing stale state. Unknown directories are never adopted or
+deleted. Failed or ambiguous launch attempts may require operator
+intervention to reclaim broker capacity. No live-run or default
+activation is enabled by this change.
 
 ### Trusted initial issue branch provisioning
 

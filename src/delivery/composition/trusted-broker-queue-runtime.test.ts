@@ -4,6 +4,7 @@ import { DeliveryPhase } from "../domain/state-machine.js";
 import type { ExitedRun } from "../application/recover-dead-runs.js";
 import { TrustedBrokerQueueRuntime } from "./trusted-broker-queue-runtime.js";
 
+const attempt = "00000000-0000-4000-8000-000000000001";
 const launch = {
   issue: 7,
   phase: DeliveryPhase.Build,
@@ -23,9 +24,17 @@ class Fixture {
   finishers: readonly string[] = [];
   failSocket = false;
   failProvisioning = false;
+  failLaunch = false;
+  failConfirmation = false;
+  failInventory = false;
+  retained: readonly number[] = [7, 8];
   readonly runtime = new TrustedBrokerQueueRuntime(
     {
       running: async () => this.running,
+      retainedIssues: async () => {
+        if (this.failInventory) throw new Error("inventory unavailable");
+        return this.retained;
+      },
       runs: async () => [],
       exited: async () => this.exited,
       finishers: async () => this.finishers,
@@ -38,6 +47,7 @@ class Fixture {
       },
       startRun: async (entry, token, model) => {
         this.calls.push(["start", entry, token, model]);
+        if (this.failLaunch) throw new Error("ambiguous launch");
       },
       finishRun: async (run, token) => {
         this.calls.push(["finish", run, token]);
@@ -51,11 +61,22 @@ class Fixture {
     },
     2,
     {
-      ensure: async (issue) => {
-        this.calls.push(["ensure", issue]);
+      ensure: async (issue, attempt) => {
+        this.calls.push(["ensure", issue, attempt]);
         if (this.failProvisioning) throw new Error("private fixture");
       },
+      confirm: async (issue, attempt) => {
+        this.calls.push(["confirm", issue, attempt]);
+        if (this.failConfirmation) throw new Error("lost acknowledgement");
+      },
+      beginReconciliation: async (snapshot) => {
+        this.calls.push(["snapshot", snapshot]);
+      },
+      reconcile: async (snapshot, retained) => {
+        this.calls.push(["reconcile", snapshot, retained]);
+      },
     },
+    () => attempt,
   );
 }
 
@@ -65,10 +86,11 @@ describe("TrustedBrokerQueueRuntime", () => {
     await fixture.runtime.start(launch, "claude-opus-5-5");
 
     assert.deepEqual(fixture.calls, [
-      ["ensure", 7],
+      ["ensure", 7, attempt],
       ["verify", 7],
       ["issue"],
       ["start", launch, credential, "claude-opus-5-5"],
+      ["confirm", 7, attempt],
     ]);
   });
 
@@ -80,7 +102,7 @@ describe("TrustedBrokerQueueRuntime", () => {
       message: "Broker-only launch refused",
     });
     assert.deepEqual(fixture.calls, [
-      ["ensure", 7],
+      ["ensure", 7, attempt],
       ["verify", 7],
     ]);
   });
@@ -91,8 +113,8 @@ describe("TrustedBrokerQueueRuntime", () => {
     await assert.rejects(fixture.runtime.start(launch, null), /refused/);
     await assert.rejects(fixture.runtime.finish(dead), /refused/);
     assert.deepEqual(fixture.calls, [
-      ["ensure", 7],
-      ["ensure", 7],
+      ["ensure", 7, attempt],
+      ["ensure", 7, attempt],
     ]);
   });
 
@@ -115,10 +137,42 @@ describe("TrustedBrokerQueueRuntime", () => {
     await fixture.runtime.finish(dead);
 
     assert.deepEqual(fixture.calls, [
-      ["ensure", 7],
+      ["ensure", 7, attempt],
       ["verify", 7],
       ["issue"],
       ["finish", dead, credential],
+      ["confirm", 7, attempt],
+    ]);
+  });
+
+  it("never confirms an ambiguous launch", async () => {
+    const fixture = new Fixture();
+    fixture.failLaunch = true;
+    await assert.rejects(fixture.runtime.start(launch, null), /refused/);
+    assert.deepEqual(fixture.calls, [
+      ["ensure", 7, attempt],
+      ["verify", 7],
+      ["issue"],
+      ["start", launch, credential, null],
+    ]);
+  });
+
+  it("does not relabel a started container as failed when confirmation is unavailable", async () => {
+    const fixture = new Fixture();
+    fixture.failConfirmation = true;
+    await fixture.runtime.start(launch, null);
+    assert.deepEqual(fixture.calls.at(-1), ["confirm", 7, attempt]);
+  });
+
+  it("reconciles all retained issues and does not send an empty snapshot on inventory error", async () => {
+    const fixture = new Fixture();
+    await fixture.runtime.reconcile();
+    fixture.failInventory = true;
+    await assert.rejects(fixture.runtime.reconcile(), /inventory unavailable/);
+    assert.deepEqual(fixture.calls, [
+      ["snapshot", attempt],
+      ["reconcile", attempt, [7, 8]],
+      ["snapshot", attempt],
     ]);
   });
 

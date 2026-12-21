@@ -1,5 +1,6 @@
 import { lstat, mkdir, realpath, rmdir } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
+import { validLaunchAttempt } from "../adapters/local/command-broker-control.js";
 import { BrokerKind } from "../adapters/local/broker-identity-protocol.js";
 import { BrokerSocketIdentityClient } from "../adapters/local/broker-socket-identity-client.js";
 import type { AgentCommandReply } from "../adapters/local/agent-command-protocol.js";
@@ -8,6 +9,12 @@ import { TrustedAgentCommandRuntime } from "./trusted-agent-command-runtime.js";
 import { TrustedAgentCommandSocketServer } from "./trusted-agent-command-socket-server.js";
 
 const Rejected = "rejected";
+const LaunchEvidence = {
+  Pending: "pending",
+  Confirmed: "confirmed",
+  Uncertain: "uncertain",
+} as const;
+type LaunchEvidence = (typeof LaunchEvidence)[keyof typeof LaunchEvidence];
 const PrivateDirectory = 0o700;
 const PermissionMask = 0o777;
 
@@ -22,6 +29,11 @@ function validId(value: number): boolean {
 export class TrustedCommandBrokerLifecycle {
   private readonly active = new Map<number, TrustedAgentCommandSocketServer>();
   private readonly busy = new Set<number>();
+  private snapshot: string | null = null;
+  private readonly evidence = new Map<
+    number,
+    Readonly<{ attempt: string; state: LaunchEvidence }>
+  >();
 
   constructor(
     private readonly root: string,
@@ -45,11 +57,26 @@ export class TrustedCommandBrokerLifecycle {
     }
   }
 
-  async ensure(issue: number): Promise<string> {
+  async ensure(issue: number, attempt: string): Promise<string> {
+    if (!validLaunchAttempt(attempt)) throw new Error("Invalid launch attempt");
     this.reserve(issue);
     try {
       const server = this.active.get(issue);
-      if (!server) return await this.createWithinCapacity(issue);
+      if (!server) {
+        const socket = await this.createWithinCapacity(issue);
+        this.evidence.set(issue, { attempt, state: LaunchEvidence.Pending });
+        return socket;
+      }
+      const previous = this.evidence.get(issue);
+      if (previous?.attempt !== attempt) {
+        this.evidence.set(issue, {
+          attempt,
+          state:
+            previous?.state === LaunchEvidence.Confirmed
+              ? LaunchEvidence.Pending
+              : LaunchEvidence.Uncertain,
+        });
+      }
       await this.verifyRoot();
       await new BrokerSocketIdentityClient().verify(server.socketPath, {
         kind: BrokerKind.Command,
@@ -60,6 +87,47 @@ export class TrustedCommandBrokerLifecycle {
     } finally {
       this.busy.delete(issue);
     }
+  }
+
+  /** Only the trusted launcher may acknowledge a successful container start. */
+  confirm(issue: number, attempt: string): void {
+    this.snapshot = null;
+    if (!this.active.has(issue) || this.busy.has(issue))
+      throw new Error("No stable broker to confirm");
+    const evidence = this.evidence.get(issue);
+    if (evidence?.attempt !== attempt)
+      throw new Error("Unknown launch attempt");
+    if (evidence.state === LaunchEvidence.Pending)
+      this.evidence.set(issue, { attempt, state: LaunchEvidence.Confirmed });
+  }
+
+  beginReconciliation(snapshot: string): void {
+    if (!validLaunchAttempt(snapshot)) throw new Error("Invalid snapshot ID");
+    if (this.busy.size > 0) throw new Error("Broker operation in progress");
+    this.snapshot = snapshot;
+  }
+
+  /** Called under exclusive queue ownership with an authoritative all-run snapshot.
+   * Unknown, pending and ambiguous launches are never retired automatically. */
+  async reconcile(
+    snapshot: string,
+    retained: readonly number[],
+  ): Promise<void> {
+    if (this.snapshot !== snapshot) throw new Error("Stale retention snapshot");
+    this.snapshot = null;
+    if (!retained.every(validId)) throw new Error("Invalid retention snapshot");
+    if (this.busy.size > 0) throw new Error("Broker operation in progress");
+    const keep = new Set(retained);
+    const retiring = [...this.active.keys()].filter(
+      (issue) =>
+        this.evidence.get(issue)?.state === LaunchEvidence.Confirmed &&
+        !keep.has(issue),
+    );
+    const results = await Promise.allSettled(
+      retiring.map((issue) => this.stop(issue)),
+    );
+    if (results.some((result) => result.status === Rejected))
+      throw new Error("Command broker reconciliation incomplete");
   }
 
   /** Only after control ingress closes and the operator has quiesced agents. */
@@ -87,6 +155,7 @@ export class TrustedCommandBrokerLifecycle {
       await server.stop();
       await rmdir(this.directory(issue));
       this.active.delete(issue);
+      this.evidence.delete(issue);
     } finally {
       this.busy.delete(issue);
     }
@@ -95,6 +164,7 @@ export class TrustedCommandBrokerLifecycle {
   private reserve(issue: number): void {
     if (!validId(issue)) throw new Error("Invalid issue");
     if (this.busy.has(issue)) throw new Error("Broker operation in progress");
+    this.snapshot = null;
     this.busy.add(issue);
   }
 
