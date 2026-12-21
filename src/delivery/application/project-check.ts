@@ -31,7 +31,11 @@ export type PullRequestHead = Readonly<{
 
 export interface PullRequestHeadPort {
   /** Null when the pull request does not exist. */
-  head(pullRequest: number): Promise<PullRequestHead | null>;
+  head(
+    pullRequest: number,
+    issue?: number,
+    expectedHead?: string,
+  ): Promise<PullRequestHead | null>;
 }
 
 export interface CommitStatusPort {
@@ -63,6 +67,15 @@ export type CheckOutcome =
   | Readonly<{ ran: false; reason: CheckRefusal; pullRequest?: number }>
   | Readonly<{ ran: true; pullRequest: number; sha: string; run: CheckRun }>;
 
+export interface CheckEvidenceWriter {
+  publish(
+    issue: number,
+    pullRequest: number,
+    sha: string,
+    run: CheckRun,
+  ): Promise<string>;
+}
+
 export type ProjectCheckOptions = Readonly<{
   now: () => Date;
   runTtlMs: number;
@@ -86,6 +99,7 @@ export class RunProjectCheck {
     private readonly statuses: CommitStatusPort,
     private readonly audit: AuditPort,
     private readonly options: ProjectCheckOptions,
+    private readonly evidence?: CheckEvidenceWriter,
   ) {}
 
   async run(issue: number): Promise<CheckOutcome> {
@@ -94,11 +108,17 @@ export class RunProjectCheck {
       this.options.now(),
       this.options.runTtlMs,
     );
-    const pullRequest = history.latestReport(DeliveryPhase.Build)?.facts
-      .pullRequest;
+    const facts =
+      history.latestReport(DeliveryPhase.Review)?.facts ??
+      history.latestReport(DeliveryPhase.Build)?.facts;
+    const pullRequest = facts?.pullRequest;
     if (!pullRequest)
       return this.refuse(issue, CheckRefusal.NoPullRequest, undefined);
-    const head = await this.pullRequests.head(pullRequest);
+    const head = await this.pullRequests.head(
+      pullRequest,
+      issue,
+      facts?.headSha,
+    );
     if (!head?.open)
       return this.refuse(issue, CheckRefusal.PullRequestNotOpen, pullRequest);
     if (!head.sameRepository)
@@ -121,13 +141,25 @@ export class RunProjectCheck {
       throw error;
     }
     const state = run.passed ? CommitState.Success : CommitState.Failure;
-    await this.statuses.set(sha, state, describe(run));
+    const current = await this.pullRequests.head(pullRequest, issue, sha);
+    if (!current?.open || current.sha !== sha) {
+      await this.statuses.set(
+        sha,
+        CommitState.Error,
+        "Revision changed during check",
+      );
+      throw new Error("Revision changed during check");
+    }
+    const description = this.evidence
+      ? await this.evidence.publish(issue, pullRequest, sha, run)
+      : describe(run);
     await this.record(issue, run.passed, state, {
       pullRequest,
       sha,
       exitCode: run.exitCode,
       durationMs: run.durationMs,
     });
+    await this.statuses.set(sha, state, description);
     return { ran: true, pullRequest, sha, run };
   }
 

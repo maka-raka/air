@@ -81,7 +81,11 @@ type Loaded = Readonly<{
 }>;
 
 /** The change being judged: which delivery, which pull request. */
-export type CodeChange = Readonly<{ issue: number; pullRequest: number }>;
+export type CodeChange = Readonly<{
+  issue: number;
+  pullRequest: number;
+  expectedHead?: string;
+}>;
 
 /**
  * The gate's rules for a code change (ADR-0017): it has to merge into the
@@ -173,6 +177,8 @@ export class CodeChangeCheck {
     { files, approvals }: Loaded,
   ): readonly string[] {
     const problems: string[] = [];
+    if (change.expectedHead && files.head !== change.expectedHead)
+      problems.push("Code change revision differs from the report");
     if (!files.targetsDefaultBranch)
       problems.push("Pull request does not target the default branch");
     if (files.paths === null)

@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { GitHubPullRequestHttpAdapter } from "./pull-request-http-adapter.js";
+import {
+  GitHubPullRequestHttpAdapter,
+  matchesDeliveryPull,
+} from "./pull-request-http-adapter.js";
 import type { RequiredStatus } from "./pull-request-http-adapter.js";
 import { GitHubRestClient } from "./github-rest-client.js";
 import type { HttpRequest } from "./github-rest-client.js";
@@ -295,4 +298,28 @@ describe("GitHubPullRequestHttpAdapter", () => {
 
     await assert.rejects(prs.status(0), /Invalid pull request/);
   });
+});
+
+it("binds the PR evidence to repository, issue branch, base and exact submitted revision", () => {
+  const sha = "a".repeat(40);
+  const pull = {
+    number: 57,
+    head: { sha, ref: "air/issue-12", repo: { id: 42 } },
+    base: { ref: "main", repo: { id: 42, default_branch: "main" } },
+  };
+  assert.equal(matchesDeliveryPull(pull, 42, 57, 12, sha), true);
+  assert.equal(matchesDeliveryPull(pull, 42, 57, 999, sha), false);
+  assert.equal(matchesDeliveryPull(pull, 43, 57, 12, sha), false);
+  assert.equal(matchesDeliveryPull(pull, 42, 57, 12, "b".repeat(40)), false);
+  assert.equal(matchesDeliveryPull(pull, 42, 57, 12), false);
+  assert.equal(
+    matchesDeliveryPull(
+      { ...pull, base: { ...pull.base, ref: "other" } },
+      42,
+      57,
+      12,
+      sha,
+    ),
+    false,
+  );
 });

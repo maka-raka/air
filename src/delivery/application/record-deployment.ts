@@ -28,7 +28,11 @@ export type MergedPullRequest = Readonly<{
 export interface DeploymentEvidencePort {
   /** The latest deployment of `sha` to `environment` finished successfully. */
   succeeded(environment: DeploymentEnvironment, sha: string): Promise<boolean>;
-  pullRequest(pullRequest: number): Promise<MergedPullRequest | null>;
+  pullRequest(
+    pullRequest: number,
+    issue?: number,
+    expectedHead?: string,
+  ): Promise<MergedPullRequest | null>;
   /** `commit` is `sha` or one of its ancestors. */
   contains(sha: string, commit: string): Promise<boolean>;
 }
@@ -136,10 +140,12 @@ export class RecordDeployment {
       this.runtime.now(),
       this.runtime.runTtlMs,
     );
-    const number =
-      history.latestReport(DeliveryPhase.Review)?.facts.pullRequest ??
-      history.latestReport(DeliveryPhase.Build)?.facts.pullRequest;
-    return number ? this.evidence.pullRequest(number) : null;
+    const facts =
+      history.latestReport(DeliveryPhase.Review)?.facts ??
+      history.latestReport(DeliveryPhase.Build)?.facts;
+    return facts?.pullRequest
+      ? this.evidence.pullRequest(facts.pullRequest, issue, facts.headSha)
+      : null;
   }
 
   private rejected(detail: string): DeploymentOutcome {

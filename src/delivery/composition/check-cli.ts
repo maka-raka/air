@@ -6,6 +6,8 @@ import {
 } from "./branch-integrity.js";
 import { DeliveryModes } from "../domain/delivery-mode.js";
 import { join } from "node:path";
+import { GitHubCheckEvidenceStore } from "../adapters/github/check-evidence-store.js";
+import { Ed25519RecordSigner } from "../adapters/signature/record-signature.js";
 import { RunProjectCheck } from "../application/project-check.js";
 import type {
   CheckOutcome,
@@ -76,6 +78,7 @@ export type CheckConfig = Readonly<{
   auditLog: string;
   integrity?: IntegrityConfig;
   operatorPublicKey?: string;
+  operatorSigningKey?: string;
 }>;
 
 const THIRTY_MINUTES = 30 * 60 * 1000;
@@ -89,6 +92,7 @@ export function readCheckConfig(env: Env): CheckConfig {
       ? {
           integrity,
           operatorPublicKey: required(env, "AIR_OPERATOR_PUBLIC_KEY"),
+          operatorSigningKey: required(env, "AIR_OPERATOR_SIGNING_KEY"),
         }
       : {}),
     token: required(env, "AIR_GITHUB_TOKEN"),
@@ -141,9 +145,18 @@ export async function composeCheck(
       )
     : undefined;
   const statuses = new GitHubCommitStatusHttpAdapter(client);
+  const evidence = config.integrity
+    ? new GitHubCheckEvidenceStore(new GitHubIssueCommentHttpAdapter(client), {
+        repositoryId: identity.id,
+        operatorId: accounts.operator.id,
+        verifier: recordVerifier(config.operatorPublicKey ?? ""),
+        signer: Ed25519RecordSigner.fromBase64(config.operatorSigningKey ?? ""),
+        command: config.command,
+      })
+    : undefined;
   return new RunProjectCheck(
     records,
-    new GitHubPullRequestHeadHttpAdapter(client),
+    new GitHubPullRequestHeadHttpAdapter(client, identity.id),
     runner ??
       new WorktreeCheckRunner({
         repositoryRoot: ".",
@@ -160,6 +173,14 @@ export async function composeCheck(
     },
     audit,
     { now: () => new Date(), runTtlMs: config.runTtlMs },
+    evidence
+      ? {
+          publish: async (issue, pullRequest, sha, run) => {
+            await admission?.verify();
+            return evidence.publish(issue, pullRequest, sha, run);
+          },
+        }
+      : undefined,
   );
 }
 

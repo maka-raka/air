@@ -98,6 +98,7 @@ export type ReportFacts = Readonly<{
   miniDesign?: boolean;
   verdict?: (typeof DeliveryVerdict)[keyof typeof DeliveryVerdict];
   pullRequest?: number;
+  headSha?: string;
   artifact?: string;
   recommendation?: IntakeRecommendation;
   risk?: DeliveryRisk;

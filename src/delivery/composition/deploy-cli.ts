@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { DeliveryMode, DeliveryModes } from "../domain/delivery-mode.js";
 import {
   DeploymentEnvironment,
   RecordDeployment,
@@ -87,6 +88,8 @@ export type DeployConfig = Readonly<{
 }>;
 
 export function readDeployConfig(env: Env): DeployConfig {
+  if (DeliveryModes.parse(env.AIR_MODE) === DeliveryMode.Lite)
+    throw new Error("Lite does not support deployment");
   const deployLogin = required(env, "AIR_DEPLOY_LOGIN");
   return {
     ...repository(env),
@@ -134,6 +137,14 @@ export async function composeDeploy(
   const deployments = new GitHubDeploymentHttpAdapter(
     client,
     config.environmentNames,
+    {
+      repositoryId: identity.id,
+      serviceIds: [
+        accounts.agent.id,
+        accounts.operator.id,
+        accounts.deployer.id,
+      ],
+    },
   );
   // CI has no durable disk: audit lines go to the job log (ADR-0010 step 6).
   const audit = new HashChainedAuditLog(new StreamAuditLines(write));

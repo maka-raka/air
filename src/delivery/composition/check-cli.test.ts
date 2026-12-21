@@ -79,6 +79,7 @@ it("requires trusted branch integrity settings and operator public key in lite",
     AIR_LITE_TRUSTED_HEAD: "a".repeat(40),
     AIR_LITE_INTEGRITY_FILE: "/private/checkpoint",
     AIR_OPERATOR_PUBLIC_KEY: "operator",
+    AIR_OPERATOR_SIGNING_KEY: "signer",
   });
   assert.equal(config.integrity?.file, "/private/checkpoint");
   assert.equal(config.operatorPublicKey, "operator");

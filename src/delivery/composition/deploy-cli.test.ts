@@ -32,6 +32,7 @@ const OPERATOR = { id: 9, login: "air-bot" };
 const MALLORY = { id: 66, login: "mallory" };
 const SHA = "abc1234";
 const MERGE = "def5678";
+const HEAD = "a".repeat(40);
 
 /** Fake GitHub: issue 42, agent build report naming PR 57, one deployment. */
 class FakeGitHub {
@@ -41,6 +42,7 @@ class FakeGitHub {
   readonly paths: string[] = [];
   deploymentState = "success";
   compareStatus = "ahead";
+  reviewedHead = HEAD;
 
   constructor(
     state: string,
@@ -70,7 +72,7 @@ class FakeGitHub {
       kind: "report",
       phase: "build",
       at: "2026-11-11T10:00:00Z",
-      facts: { pullRequest: 57 },
+      facts: { pullRequest: 57, headSha: HEAD },
     })}`;
     const routes: Record<string, () => unknown> = {
       "GET ": () => ({ id: 123, full_name: "example/air" }),
@@ -111,8 +113,20 @@ class FakeGitHub {
         this.posted.push(body.body);
         return {};
       },
-      "GET /pulls/57": () => ({ merged: true, merge_commit_sha: MERGE }),
-      "GET /pulls/57/reviews": () => [{ state: "APPROVED" }],
+      "GET /pulls/57": () => ({
+        number: 57,
+        merged: true,
+        merge_commit_sha: MERGE,
+        head: { sha: HEAD, ref: "air/issue-42", repo: { id: 123 } },
+        base: { ref: "main", repo: { id: 123, default_branch: "main" } },
+      }),
+      "GET /pulls/57/reviews": () => [
+        {
+          state: "APPROVED",
+          commit_id: this.reviewedHead,
+          user: { id: 7, type: "User" },
+        },
+      ],
       "GET /deployments": () =>
         parsed.searchParams.get("environment") === "staging" &&
         parsed.searchParams.get("sha") === SHA
@@ -164,6 +178,19 @@ describe("deploy CLI composition", () => {
 
     assert.match(log.text, /^air-audit: \{"seq":1,/);
     assert.equal(verifyAuditChain(log.text).ok, true);
+  });
+
+  it("does not advance on an approval for an older revision", async () => {
+    const github = new FakeGitHub("air:review:waiting");
+    github.reviewedHead = "b".repeat(40);
+    const deployment = await composeDeploy(
+      config,
+      github.request,
+      new JobLog().write,
+    );
+    const result = await deployment.run(42, "stage", SHA);
+    assert.equal(result.result.ok, false);
+    assert.ok(github.labels.includes("air:review:waiting"));
   });
 
   it("advances review:waiting to accept:ready on a verified stage deploy", async () => {

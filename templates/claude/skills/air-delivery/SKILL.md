@@ -44,8 +44,8 @@ Exit codes: `0` done, `2` rejected by AIR (read the printed reason, do not retry
 | --- | --- | --- |
 | requirements | Acceptance criteria, scope, risks. Classify the task: **S** (small, a mini-design is enough) or **L** (needs a design phase), and its risk. If it should not be built at all, recommend `reject` and say why | `{"taskSize":"S","miniDesign":true,"risk":"low"}`, `{"taskSize":"L","risk":"high"}`, or `{"recommendation":"reject"}` |
 | design | Design document (an ADR, a doc in the repo or a linked page) | `{"artifact":"<link>"}` |
-| build | Branch, code and tests; open a PR with `AIR-Issue: #<n>`. Make CI green | `{"pullRequest":<number>}` |
-| review | Run the review lenses (below), fix their findings and answer human review on the same PR; keep checks green | `{"pullRequest":<number>,"lenses":["code","security"],"lensVerdicts":{"code":"pass","security":"pass"}}` |
+| build | Branch, code and tests; open a PR with `AIR-Issue: #<n>`. Make CI green | `{"pullRequest":<number>,"headSha":"<full 40-character PR head SHA>"}` |
+| review | Run the review lenses (below), fix their findings and answer human review on the same PR; keep checks green | `{"pullRequest":<number>,"headSha":"<full 40-character PR head SHA>","lenses":["code","security"],"lensVerdicts":{"code":"pass","security":"pass"}}` |
 | accept | Check the stage deployment against the acceptance criteria and logs (read-only) | `{"verdict":"go"}`; if no-go, `air block` instead |
 | observe | Read-only checks of production: metrics, logs, errors | `{"verdict":"go"}`; if no-go, `air block` instead |
 

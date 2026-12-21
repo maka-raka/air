@@ -81,7 +81,16 @@ describe("readDoctorConfig", () => {
   it("reads AIR_MODE, standard by default (ADR-0016)", () => {
     assert.equal(readDoctorConfig(env, []).mode, "standard");
     assert.equal(
-      readDoctorConfig({ ...env, AIR_MODE: "lite" }, []).mode,
+      readDoctorConfig(
+        {
+          ...env,
+          AIR_MODE: "lite",
+          AIR_LITE_TRUSTED_HEAD: "a".repeat(40),
+          AIR_LITE_INTEGRITY_FILE: "/trusted/checkpoint",
+          AIR_AGENT_AUTH_MODE: "broker-only",
+        },
+        [],
+      ).mode,
       "lite",
     );
     assert.throws(
@@ -276,4 +285,30 @@ describe("composeDoctor", () => {
       /3 ok, 9 failed, 3 unknown, 1 warning\(s\)$/,
     );
   });
+});
+
+it("refuses lite preflight without a broker-only profile and explicit integrity baseline", () => {
+  assert.throws(
+    () => readDoctorConfig({ ...env, AIR_MODE: "lite" }, []),
+    /TRUSTED_HEAD/,
+  );
+  const lite = {
+    ...env,
+    AIR_MODE: "lite",
+    AIR_LITE_TRUSTED_HEAD: "a".repeat(40),
+    AIR_LITE_INTEGRITY_FILE: "/trusted/checkpoint",
+  };
+  assert.throws(() => readDoctorConfig(lite, []), /broker-only/);
+  assert.throws(
+    () =>
+      readDoctorConfig(
+        {
+          ...lite,
+          AIR_AGENT_AUTH_MODE: "broker-only",
+          AIR_APPROVER_LOGINS: "first,second",
+        },
+        [],
+      ),
+    /one approver/,
+  );
 });

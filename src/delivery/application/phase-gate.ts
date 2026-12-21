@@ -222,14 +222,17 @@ export class EvaluatePhaseGate {
       this.runtime.runTtlMs,
     );
     const number = this.pullRequestNumber(phase, history);
-    const pullRequest = number ? await this.pullRequests.status(number) : null;
+    const facts = history.latestReport(phase)?.facts;
+    const pullRequest = number
+      ? await this.pullRequests.status(number, issue, facts?.headSha)
+      : null;
     const gate = this.evaluator.evaluate(
       phase,
       history,
       pullRequest,
       number && pullRequest?.exists && pullRequest.active
         ? await this.codeChanges.problems(
-            { issue, pullRequest: number },
+            { issue, pullRequest: number, expectedHead: facts?.headSha },
             this.reviewClaim(phase, history),
           )
         : [],
