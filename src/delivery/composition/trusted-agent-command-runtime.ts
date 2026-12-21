@@ -16,6 +16,7 @@ const ReportFields = new Set([
   "miniDesign",
   "verdict",
   "pullRequest",
+  "headSha",
   "artifact",
   "recommendation",
   "risk",

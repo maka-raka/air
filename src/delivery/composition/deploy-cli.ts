@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { DeliveryMode, DeliveryModes } from "../domain/delivery-mode.js";
 import {
   DeploymentEnvironment,
   RecordDeployment,
@@ -87,6 +88,8 @@ export type DeployConfig = Readonly<{
 }>;
 
 export function readDeployConfig(env: Env): DeployConfig {
+  if (DeliveryModes.parse(env.AIR_MODE) === DeliveryMode.Lite)
+    throw new Error("Lite does not support deployment");
   const deployLogin = required(env, "AIR_DEPLOY_LOGIN");
   return {
     ...repository(env),

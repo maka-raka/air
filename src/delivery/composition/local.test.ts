@@ -1,3 +1,4 @@
+import { GitHubCheckEvidenceStore } from "../adapters/github/check-evidence-store.js";
 import { DeliveryMode } from "../domain/delivery-mode.js";
 import { StateAnchorMode } from "../domain/trust-policy.js";
 import assert from "node:assert/strict";
@@ -149,12 +150,17 @@ class FakeGitHub {
     if (path === "/issues/42/comments" && init.method === "GET")
       return respond(this.comments);
     if (path === "/pulls/57")
-      return respond({ state: "open", head: { sha: "abc123" } });
-    if (path === "/commits/abc123/check-runs")
+      return respond({
+        number: 57,
+        state: "open",
+        head: { sha: BASELINE, ref: "air/issue-42", repo: { id: 123 } },
+        base: { ref: "main", repo: { id: 123, default_branch: "main" } },
+      });
+    if (path === `/commits/${BASELINE}/check-runs`)
       return respond({
         check_runs: [{ status: "completed", conclusion: this.checks }],
       });
-    if (path === "/commits/abc123/statuses") return respond(this.statuses);
+    if (path === `/commits/${BASELINE}/statuses`) return respond(this.statuses);
     if (path === "/issues/42/comments" && init.method === "POST") {
       this.posted.push(body.body);
       this.addComment(100_000 + this.posted.length, body.body, this.viewer.id);
@@ -372,7 +378,7 @@ describe("local composition", () => {
         kind: "report",
         phase: "build",
         at: "2026-11-10T12:00:00Z",
-        facts: { pullRequest: 57 },
+        facts: { pullRequest: 57, headSha: BASELINE },
       });
       github.addComment(6001, "/air advance review");
 
@@ -390,7 +396,12 @@ describe("local composition", () => {
       "air:build:waiting",
     ],
     [
-      "the operator's air/check",
+      "unsigned operator check",
+      [{ state: "success", context: "air/check", creator: OPERATOR }],
+      "air:build:waiting",
+    ],
+    [
+      "signed operator check",
       [{ state: "success", context: "air/check", creator: OPERATOR }],
       "air:review:ready",
     ],
@@ -399,7 +410,38 @@ describe("local composition", () => {
       const github = new FakeGitHub();
       github.setState("air:build:waiting");
       github.statuses = [...statuses];
-      const dir = join(stateDir, `lite-${expected}-${statuses.length}`);
+      if (expected === "air:review:ready") {
+        const signer = Ed25519RecordSigner.fromBase64(OPERATOR_KEYS.privateKey);
+        const store = new GitHubCheckEvidenceStore(
+          {
+            list: async () => [],
+            post: async (_issue, body) =>
+              github.addComment(5999, body, OPERATOR.id),
+          },
+          {
+            repositoryId: 123,
+            operatorId: OPERATOR.id,
+            verifier: signer.verifier,
+            signer,
+            command: "npm test",
+          },
+        );
+        const description = await store.publish(42, 57, BASELINE, {
+          passed: true,
+          exitCode: 0,
+          durationMs: 1,
+          logPath: "fixture",
+        });
+        github.statuses = [
+          {
+            state: "success",
+            context: "air/check",
+            creator: OPERATOR,
+            description,
+          },
+        ];
+      }
+      const dir = join(stateDir, `lite-${name.replaceAll(" ", "-")}`);
       await mkdir(dir, { recursive: true, mode: 0o700 });
       const poller = await composeLocal(
         {
@@ -414,7 +456,7 @@ describe("local composition", () => {
         kind: "report",
         phase: "build",
         at: "2026-11-10T12:00:00Z",
-        facts: { pullRequest: 57 },
+        facts: { pullRequest: 57, headSha: BASELINE },
       });
       github.addComment(6001, "/air advance review");
 

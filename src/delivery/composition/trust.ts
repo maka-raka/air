@@ -1,3 +1,5 @@
+import { GitHubIssueCommentHttpAdapter } from "../adapters/github/issue-comment-http-adapter.js";
+import { GitHubCheckEvidenceStore } from "../adapters/github/check-evidence-store.js";
 import { GitHubLabelProvenance } from "../adapters/github/label-provenance.js";
 import { GitHubDeliveryStateStore } from "../adapters/github/delivery-state-store.js";
 import type { GitHubRestClient } from "../adapters/github/github-rest-client.js";
@@ -300,6 +302,8 @@ export function pullRequestStatus(
   client: GitHubRestClient,
   accounts: ServiceAccounts,
   mode: DeliveryMode,
+  repositoryId: number,
+  operator: Ed25519RecordVerifier,
 ): PullRequestStatusPort {
   const required =
     mode === DeliveryMode.Lite
@@ -309,6 +313,17 @@ export function pullRequestStatus(
     client,
     [accounts.agent.id],
     required,
+    repositoryId,
+    required
+      ? new GitHubCheckEvidenceStore(
+          new GitHubIssueCommentHttpAdapter(client),
+          {
+            repositoryId,
+            operatorId: accounts.operator.id,
+            verifier: operator,
+          },
+        )
+      : undefined,
   );
 }
 

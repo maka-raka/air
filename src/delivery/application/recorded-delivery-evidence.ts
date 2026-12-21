@@ -18,7 +18,11 @@ export type PullRequestStatus = Readonly<{
 }>;
 
 export interface PullRequestStatusPort {
-  status(pullRequest: number): Promise<PullRequestStatus>;
+  status(
+    pullRequest: number,
+    issue?: number,
+    expectedHead?: string,
+  ): Promise<PullRequestStatus>;
 }
 
 const ABSENT: PullRequestStatus = {
@@ -57,7 +61,7 @@ export class RecordedDeliveryEvidence implements DeliveryEvidencePort {
     return {
       ...this.requirements(history),
       ...(command.target === DeliveryPhase.Review
-        ? await this.pullRequest(history)
+        ? await this.pullRequest(issue, history)
         : {}),
     };
   }
@@ -77,9 +81,15 @@ export class RecordedDeliveryEvidence implements DeliveryEvidencePort {
     return history.latestReport(phase)?.facts.verdict === DeliveryVerdict.Go;
   }
 
-  private async pullRequest(history: DeliveryRecordHistory): Promise<Facts> {
-    const number = history.latestReport(DeliveryPhase.Build)?.facts.pullRequest;
-    const status = number ? await this.pullRequests.status(number) : ABSENT;
+  private async pullRequest(
+    issue: number,
+    history: DeliveryRecordHistory,
+  ): Promise<Facts> {
+    const facts = history.latestReport(DeliveryPhase.Build)?.facts;
+    const number = facts?.pullRequest;
+    const status = number
+      ? await this.pullRequests.status(number, issue, facts.headSha)
+      : ABSENT;
     return {
       prExists: status.exists && status.active,
       checksGreen: status.checksGreen,

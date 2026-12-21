@@ -47,6 +47,10 @@ function knownLenses(value: unknown): boolean {
   return unique.size === value.length && value.every(isReviewLens);
 }
 
+function fullSha(value: unknown): boolean {
+  return typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
+}
+
 function reportFacts(value: unknown): ReportFacts | null {
   if (!isObject(value)) return null;
   const { taskSize, miniDesign, verdict, pullRequest, artifact } = value;
@@ -55,6 +59,7 @@ function reportFacts(value: unknown): ReportFacts | null {
   if (miniDesign !== undefined && typeof miniDesign !== "boolean") return null;
   if (pullRequest !== undefined && !Number.isSafeInteger(pullRequest))
     return null;
+  if (value.headSha !== undefined && !fullSha(value.headSha)) return null;
   if (artifact !== undefined && !text(artifact)) return null;
   if (!knownRecommendation(value.recommendation)) return null;
   if (!knownRisk(value.risk)) return null;

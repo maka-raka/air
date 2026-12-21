@@ -1,3 +1,4 @@
+import { matchesDeliveryPull } from "./pull-request-http-adapter.js";
 import { PROJECT_CHECK_CONTEXT } from "../../application/project-check.js";
 import type {
   CommitState,
@@ -38,9 +39,16 @@ const repositoryId = (side: unknown) =>
 
 /** The head commit of a pull request, and whether it is safe to check out. */
 export class GitHubPullRequestHeadHttpAdapter implements PullRequestHeadPort {
-  constructor(private readonly client: GitHubRestClient) {}
+  constructor(
+    private readonly client: GitHubRestClient,
+    private readonly repositoryId?: number,
+  ) {}
 
-  async head(pullRequest: number): Promise<PullRequestHead | null> {
+  async head(
+    pullRequest: number,
+    issue?: number,
+    expectedHead?: string,
+  ): Promise<PullRequestHead | null> {
     if (!Number.isSafeInteger(pullRequest) || pullRequest < 1)
       throw new Error("Invalid pull request number");
     let data: unknown;
@@ -53,6 +61,17 @@ export class GitHubPullRequestHeadHttpAdapter implements PullRequestHeadPort {
       if (missing) return null;
       throw error;
     }
+    if (
+      this.repositoryId !== undefined &&
+      !matchesDeliveryPull(
+        data,
+        this.repositoryId,
+        pullRequest,
+        issue,
+        expectedHead,
+      )
+    )
+      return null;
     if (!object(data) || !object(data.head))
       throw invalidResponse("Invalid pull request payload");
     const sha = String(data.head.sha);

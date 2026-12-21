@@ -17,6 +17,33 @@ import {
   object,
 } from "./github-rest-client.js";
 
+const FullSha = /^[a-f0-9]{40}$/;
+
+/** Validate both repository identities, exact task branch, base and revision. */
+export function matchesDeliveryPull(
+  data: unknown,
+  repositoryId: number,
+  pullRequest: number,
+  issue?: number,
+  expectedHead?: string,
+): boolean {
+  if (!Number.isSafeInteger(issue) || Number(issue) <= 0) return false;
+  if (!expectedHead || !FullSha.test(expectedHead)) return false;
+  if (!object(data) || data.number !== pullRequest) return false;
+  if (!object(data.head) || !object(data.base)) return false;
+  if (!object(data.head.repo) || !object(data.base.repo)) return false;
+  if (data.head.repo.id !== repositoryId || data.base.repo.id !== repositoryId)
+    return false;
+  if (
+    typeof data.base.repo.default_branch !== "string" ||
+    data.base.ref !== data.base.repo.default_branch
+  )
+    return false;
+  return (
+    data.head.ref === `air/issue-${issue}` && data.head.sha === expectedHead
+  );
+}
+
 const PASSING = values(GitHubPassingCheck);
 
 /** Check runs and statuses are read in full up to this bound, then fail. */
@@ -106,29 +133,87 @@ export class GitHubPullRequestHttpAdapter implements PullRequestStatusPort {
     /** Immutable IDs of accounts whose commit statuses don't count. */
     private readonly untrustedStatusCreators: readonly number[],
     private readonly required: RequiredStatus | null = null,
+    private readonly repositoryId?: number,
+    private readonly signedCheck?: {
+      passes(
+        issue: number,
+        pullRequest: number,
+        sha: string,
+        description: unknown,
+      ): Promise<boolean>;
+    },
   ) {}
 
-  async status(pullRequest: number): Promise<PullRequestStatus> {
+  async status(
+    pullRequest: number,
+    issue?: number,
+    expectedHead?: string,
+  ): Promise<PullRequestStatus> {
     if (!Number.isSafeInteger(pullRequest) || pullRequest < 1)
       throw new Error("Invalid pull request number");
     let state: HeadState;
     try {
-      state = head(
-        await this.client.call(HttpMethod.Get, `/pulls/${pullRequest}`),
+      const data = await this.client.call(
+        HttpMethod.Get,
+        `/pulls/${pullRequest}`,
       );
+      if (
+        this.repositoryId !== undefined &&
+        !matchesDeliveryPull(
+          data,
+          this.repositoryId,
+          pullRequest,
+          issue,
+          expectedHead,
+        )
+      )
+        return { exists: false, active: false, checksGreen: false };
+      state = head(data);
     } catch (error) {
       if (notFound(error))
         return { exists: false, active: false, checksGreen: false };
       throw error;
     }
-    return {
-      exists: true,
-      active: state.active,
-      checksGreen: await this.checksGreen(state.sha),
-    };
+    const checksGreen = await this.checksGreen(state.sha, issue, pullRequest);
+    if (
+      this.repositoryId !== undefined &&
+      !(await this.stillMatches(
+        this.repositoryId,
+        pullRequest,
+        issue,
+        expectedHead,
+      ))
+    )
+      return { exists: false, active: false, checksGreen: false };
+    return { exists: true, active: state.active, checksGreen };
   }
 
-  private async checksGreen(sha: string): Promise<boolean> {
+  private async stillMatches(
+    repositoryId: number,
+    pullRequest: number,
+    issue?: number,
+    expectedHead?: string,
+  ): Promise<boolean> {
+    const current = await this.client.call(
+      HttpMethod.Get,
+      `/pulls/${pullRequest}`,
+    );
+    return (
+      matchesDeliveryPull(
+        current,
+        repositoryId,
+        pullRequest,
+        issue,
+        expectedHead,
+      ) && head(current).active
+    );
+  }
+
+  private async checksGreen(
+    sha: string,
+    issue: number | undefined,
+    pullRequest: number,
+  ): Promise<boolean> {
     const [runs, statuses] = await Promise.all([
       this.list(`/commits/${sha}/check-runs`, (data) => {
         if (!object(data) || !Array.isArray(data.check_runs))
@@ -153,8 +238,31 @@ export class GitHubPullRequestHttpAdapter implements PullRequestStatusPort {
       this.required,
     );
     if (this.required && !states.has(this.required.context)) return false;
+    if (
+      this.signedCheck &&
+      !(await this.checkEvidence(statuses, issue, pullRequest, sha))
+    )
+      return false;
     const all = [...conclusions, ...states.values()];
     return all.length > 0 && all.every((value) => PASSING.includes(value));
+  }
+
+  private async checkEvidence(
+    statuses: readonly unknown[],
+    issue: number | undefined,
+    pullRequest: number,
+    sha: string,
+  ): Promise<boolean> {
+    if (issue === undefined || !this.required) return false;
+    const status = statuses.find(
+      (value) =>
+        object(value) &&
+        value.context === this.required?.context &&
+        object(value.creator) &&
+        value.creator.id === this.required?.creator,
+    );
+    if (!object(status) || !this.signedCheck) return false;
+    return this.signedCheck.passes(issue, pullRequest, sha, status.description);
   }
 
   /**

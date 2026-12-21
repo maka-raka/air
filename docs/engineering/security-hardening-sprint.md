@@ -145,3 +145,30 @@ status is not yet independent signed check evidence. Release tag protection,
 independent audit retention, live credential verification and actual pilot
 results remain production acceptance gates. Do not use production data or
 credentials until these are resolved.
+
+
+## End-to-end evidence binding
+
+Build and review reports must carry the exact full PR head SHA (`headSha`).
+The production poller, gate and project check accept evidence only for a PR
+whose source and target repository IDs match the configured repository,
+whose branch is `air/issue-<issue>`, and whose base is the default branch.
+Reports without the new field must be reissued after reviewing the actual
+revision. A changed head invalidates the report; do not copy an old review
+verdict to a new SHA. Agent-signed review reports are authenticated claims,
+not independent proof that a model actually ran a review.
+
+Lite check results use the operator signing key (domain-separated Ed25519)
+and a signed immutable issue comment, with the SHA, PR, command digest,
+outcome and run nonce. The most recent operator air/check status must point
+to the exact signed comment digest. A status alone cannot open the gate.
+Keep the check command in trusted operator configuration: `npm test` is a
+suitable fixture; do not run npm ci in the network-none read-only check.
+Do not expose the operator signing key to the agent or sandbox. Configure
+`AIR_AGENT_AUTH_MODE=broker-only` for the lite doctor; it now requires one
+approver, no demo or deployment identity, and an explicit baseline.
+
+These checks do not provide an atomic transaction across remote APIs or
+independent review of agent claims. The legacy standard-mode path is not a
+broker-only security boundary. Actual token scopes, tag ruleset, independent
+audit checkpoint storage and live host validation remain pilot acceptance.

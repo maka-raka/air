@@ -23,7 +23,8 @@ import {
 import type { Env } from "./config.js";
 import { readApproverLogins, readServiceLogins } from "./trust.js";
 import { DemoMode } from "./demo-mode.js";
-import { DeliveryModes } from "../domain/delivery-mode.js";
+import { readIntegrityConfig } from "./branch-integrity.js";
+import { DeliveryModes, DeliveryMode } from "../domain/delivery-mode.js";
 import { CheckSetup } from "../application/setup-check.js";
 import type {
   ServiceCredentials,
@@ -41,7 +42,6 @@ import {
 } from "./delivery-policy.js";
 import { KeyRole, keyNames } from "./trust.js";
 import { readLaunchPhases } from "./local.js";
-import type { DeliveryMode } from "../domain/delivery-mode.js";
 
 export type DoctorConfig = Readonly<{
   owner: string;
@@ -153,6 +153,9 @@ export function readDoctorConfig(
   const token =
     env.AIR_DOCTOR_TOKEN || env.GH_TOKEN || env.AIR_GITHUB_TOKEN || "";
   if (!token.trim()) throw new Error("Set AIR_DOCTOR_TOKEN (or GH_TOKEN)");
+  const mode = DeliveryModes.parse(env.AIR_MODE);
+  readIntegrityConfig(env, mode);
+  if (mode === DeliveryMode.Lite) verifyLiteDoctor(env);
   const logins = readServiceLogins(env);
   const accounts: AuditedAccount[] = [
     { role: AccountRole.Operator, login: logins.operatorLogin },
@@ -175,11 +178,23 @@ export function readDoctorConfig(
     environments,
     strict: args.includes(STRICT),
     demo: DemoMode.fromEnv(env),
-    mode: DeliveryModes.parse(env.AIR_MODE),
+    mode,
     setup: readSetupFacts(env),
   };
 }
 
+function verifyLiteDoctor(env: Env): void {
+  if (readApproverLogins(env).length !== 1)
+    throw new Error("Lite requires exactly one approver");
+  if (env.AIR_DEPLOY_LOGIN || env.AIR_DEPLOY_TOKEN)
+    throw new Error("Lite does not support deploy credentials");
+  if (env.AIR_DEMO || env.AIR_ALLOW_OPERATOR_APPROVER)
+    throw new Error("Lite requires separate identities");
+  if (env.AIR_AGENT_AUTH_MODE !== BrokerOnly)
+    throw new Error("Lite requires AIR_AGENT_AUTH_MODE=broker-only");
+}
+
+const BrokerOnly = "broker-only";
 const OTHERS_CAN_ACCESS = 0o077;
 /** .gitignore lines that cover `.env.air` in the project root. */
 const ENV_IGNORES = new Set(

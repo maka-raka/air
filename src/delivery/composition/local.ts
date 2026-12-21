@@ -243,7 +243,13 @@ export async function composeLocal(
   const handler = new CommentCommandHandler(
     new RecordedDeliveryEvidence(
       records,
-      pullRequestStatus(client, accounts, config.mode),
+      pullRequestStatus(
+        client,
+        accounts,
+        config.mode,
+        identity.id,
+        signer.verifier,
+      ),
       () => new Date(),
       config.runTtlMs,
     ),
@@ -305,6 +311,8 @@ export async function composeLocal(
 function requireLiteIntegrity(config: LocalConfig): IntegrityConfig {
   if (!config.integrity)
     throw new Error("Lite mode requires branch integrity configuration");
+  if (config.accounts.deployLogin)
+    throw new Error("Lite does not support deployment identities");
   if (config.allowOperatorApprover || config.demo)
     throw new Error(
       "Lite integrity requires distinct identities; demo mode is unsupported",
