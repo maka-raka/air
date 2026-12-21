@@ -71,7 +71,7 @@ model {
   air.agentCli -> github 'Signed records and transitions as the agent'
 
   air.brokerQueue -> air.brokerQueueDir 'Owns queue rounds'
-  air.brokerQueue -> air.commandService 'Ensure issue listener via private lifecycle socket'
+  air.brokerQueue -> air.commandService 'Ensure, confirm and reconcile issue listeners via private lifecycle socket'
   air.brokerQueue -> air.brokerAgent 'Starts only after broker identity checks'
   air.brokerAgent -> air.commandService 'Issue-scoped command socket'
   air.brokerAgent -> air.pushBroker 'Scoped push socket'

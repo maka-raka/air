@@ -268,6 +268,45 @@ describe("broker-only inventory isolation", () => {
     assert.ok(calls[1]?.args.includes("label=air.agent.broker-repository=42"));
   });
 
+  it("retains every scoped container state using a strict all-state projection", async () => {
+    const { runner, calls } = recording("7\t42\n8\t42\n7\t42\n");
+    const scoped = new DockerAgentInventory("docker", runner, 42);
+    assert.deepEqual(await scoped.retainedIssues(), [7, 8]);
+    assert.ok(calls[0]?.args.includes("--all"));
+    assert.ok(calls[0]?.args.includes("label=air.agent.broker-repository=42"));
+    assert.ok(!calls[0]?.args.includes("status=running"));
+    assert.deepEqual(
+      await new DockerAgentInventory(
+        "docker",
+        recording("").runner,
+        42,
+      ).retainedIssues(),
+      [],
+    );
+  });
+
+  it("fails closed for incomplete, malformed and cross-repository inventory rows", async () => {
+    for (const output of [
+      "\n",
+      "7\t43\n",
+      "7\t42\n\n",
+      "\t42\n",
+      "07\t42\n",
+      "7\t42\textra\n",
+      "0\t42\n",
+    ]) {
+      const scoped = new DockerAgentInventory(
+        "docker",
+        recording(output).runner,
+        42,
+      );
+      await assert.rejects(scoped.retainedIssues());
+    }
+    await assert.rejects(
+      new DockerAgentInventory("docker", recording("").runner).retainedIssues(),
+    );
+  });
+
   it("does not confuse finisher labels between repository scopes", async () => {
     const { runner } = recording("legacy\t\nscoped\t42\nother\t43\n");
     const legacy = new DockerAgentRuntime(options, runner);

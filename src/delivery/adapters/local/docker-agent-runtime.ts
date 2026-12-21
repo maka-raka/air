@@ -168,6 +168,37 @@ export class DockerAgentInventory
     return issues(output);
   }
 
+  /** Strict all-state inventory, never the lossy UI or running-only projection. */
+  async retainedIssues(): Promise<readonly number[]> {
+    if (!this.scope) throw new Error("Retention requires repository scope");
+    const output = await this.runner(this.docker, [
+      "ps",
+      "--all",
+      "--filter",
+      this.issueFilter(),
+      "--format",
+      `{{.Label "${AgentContainerLabel.Issue}"}}\t{{.Label "${AgentContainerLabel.BrokerRepository}"}}`,
+    ]);
+    if (output === "") return [];
+    const rows = output.endsWith("\n")
+      ? output.slice(0, -1).split("\n")
+      : output.split("\n");
+    const issues = rows.map((row) => this.retainedIssue(row));
+    return [...new Set(issues)];
+  }
+
+  private retainedIssue(row: string): number {
+    const fields = row.split("\t");
+    const [raw, scope] = fields;
+    if (fields.length !== 2 || scope !== this.scope)
+      throw new Error("Invalid scoped retention inventory");
+    const issue = Number(raw);
+    if (!Number.isSafeInteger(issue) || issue <= 0)
+      throw new Error("Invalid retention issue");
+    if (String(issue) !== raw) throw new Error("Noncanonical retention issue");
+    return issue;
+  }
+
   /** Every agent container, running or stopped. */
   async runs(): Promise<readonly AgentRun[]> {
     const output = await this.runner(this.docker, [
