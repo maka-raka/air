@@ -6,6 +6,8 @@ import {
 } from "./trusted-broker-agent-cli.js";
 
 const env = {
+  AIR_BROKER_EGRESS_NETWORK: "air-egress",
+  AIR_BROKER_EGRESS_PROXY: "http://proxy:3128",
   AIR_REPOSITORY: "fixture/project",
   AIR_AGENT_LOGIN: "air-agent",
   AIR_CHECKOUT_REPOSITORY_ID: "42",

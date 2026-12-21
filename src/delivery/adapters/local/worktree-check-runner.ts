@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { copyFile, mkdir, mkdtemp, open, readFile, rm } from "node:fs/promises";
+import { constants } from "node:fs";
+import { mkdir, mkdtemp, open, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -126,6 +127,41 @@ export function validateDependencyLockfile(lockfileText: string): void {
   }
 }
 
+/** Open only regular, bounded files, without following links to the host. */
+export async function readDependencyManifest(path: string): Promise<string> {
+  const maxBytes = 16 * 1024 * 1024;
+  const file = await open(
+    path,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
+  try {
+    const metadata = await file.stat();
+    assert.ok(metadata.isFile(), "Dependency input must be a regular file");
+    assert.equal(
+      metadata.nlink,
+      1,
+      "Hard-linked dependency input is not allowed",
+    );
+    assert.ok(metadata.size <= maxBytes, "Dependency input exceeds size limit");
+    const buffer = Buffer.alloc(maxBytes + 1);
+    let offset = 0;
+    while (offset < buffer.length) {
+      const { bytesRead } = await file.read(
+        buffer,
+        offset,
+        buffer.length - offset,
+        offset,
+      );
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+    assert.ok(offset <= maxBytes, "Dependency input exceeds size limit");
+    return buffer.subarray(0, offset).toString("utf8");
+  } finally {
+    await file.close();
+  }
+}
+
 async function prepareDependencies(
   cwd: string,
   controlDir: string,
@@ -134,7 +170,7 @@ async function prepareDependencies(
   timeoutMs: number,
 ): Promise<boolean> {
   const manifestPath = join(cwd, "package.json");
-  const manifestText = await readFile(manifestPath, "utf8").catch(
+  const manifestText = await readDependencyManifest(manifestPath).catch(
     (error: NodeJS.ErrnoException) => {
       if (error.code === FILE_NOT_FOUND) return "{}";
       throw error;
@@ -151,11 +187,16 @@ async function prepareDependencies(
 
   const manifestsDir = join(controlDir, "manifests");
   await mkdir(manifestsDir, { mode: 0o700 });
-  await copyFile(manifestPath, join(manifestsDir, "package.json"));
+  await writeFile(join(manifestsDir, "package.json"), manifestText, {
+    mode: 0o644,
+  });
   // Missing lockfiles fail closed. Never copy a project-controlled .npmrc.
   const lockfilePath = join(cwd, "package-lock.json");
-  validateDependencyLockfile(await readFile(lockfilePath, "utf8"));
-  await copyFile(lockfilePath, join(manifestsDir, "package-lock.json"));
+  const lockfileText = await readDependencyManifest(lockfilePath);
+  validateDependencyLockfile(lockfileText);
+  await writeFile(join(manifestsDir, "package-lock.json"), lockfileText, {
+    mode: 0o644,
+  });
   await execFileAsync("docker", ["volume", "create", volumeName], {
     timeout: 15000,
     env: { PATH: process.env.PATH },
@@ -169,6 +210,7 @@ async function prepareDependencies(
       preparationName,
       "--pull",
       "never",
+      "--read-only",
       "--cap-drop",
       "ALL",
       "--security-opt",
@@ -201,6 +243,8 @@ async function prepareDependencies(
       "npm_config_cache=/tmp/npm-cache",
       "--env",
       "npm_config_userconfig=/dev/null",
+      "--env",
+      "npm_config_registry=https://registry.npmjs.org/",
       SANDBOX_IMAGE,
       "npm",
       "ci",
@@ -315,9 +359,9 @@ export const spawnSandboxShell: ShellRunner = async (command, options) => {
     "--cpus",
     "2",
     "--user",
-    String(process.getuid?.() ?? 65534) +
+    String(process.getuid?.() || 65534) +
       ":" +
-      String(process.getgid?.() ?? 65534),
+      String(process.getgid?.() || 65534),
     "--workdir",
     "/workspace",
     "--tmpfs",

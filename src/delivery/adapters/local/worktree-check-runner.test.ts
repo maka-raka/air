@@ -6,6 +6,8 @@ import {
   readFile,
   rm,
   stat,
+  symlink,
+  link,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -14,6 +16,7 @@ import { promisify } from "node:util";
 import { after, describe, it } from "node:test";
 import {
   checkEnvironment,
+  readDependencyManifest,
   DockerSandboxCleanup,
   execGit,
   spawnShell,
@@ -27,6 +30,27 @@ const dir = await mkdtemp(join(tmpdir(), "air-check-test-"));
 after(() => rm(dir, { recursive: true, force: true }));
 
 const SHA = "c".repeat(40);
+
+describe("dependency input isolation", () => {
+  it("reads regular files but rejects symlinks and hard links", async () => {
+    const source = join(dir, "manifest-source");
+    const symbolic = join(dir, "manifest-symbolic");
+    const hard = join(dir, "manifest-hard");
+    await writeFile(source, "{}");
+    assert.equal(await readDependencyManifest(source), "{}");
+    await symlink(source, symbolic);
+    await assert.rejects(readDependencyManifest(symbolic));
+    await link(source, hard);
+    await assert.rejects(readDependencyManifest(hard), /Hard-linked/);
+  });
+
+  it("rejects directories and oversized inputs", async () => {
+    await assert.rejects(readDependencyManifest(dir), /regular file/);
+    const oversized = join(dir, "manifest-oversized");
+    await writeFile(oversized, Buffer.alloc(16 * 1024 * 1024 + 1));
+    await assert.rejects(readDependencyManifest(oversized), /size limit/);
+  });
+});
 
 describe("validateDependencyLockfile", () => {
   const lockfile = (resolved: string, integrity = "sha512-abc") =>
@@ -422,6 +446,20 @@ describe(
       });
       assert.deepEqual(result, { exitCode: 0 });
       assert.deepEqual(await snapshot(), before);
+    });
+
+    it("denies direct outbound network and root privileges", async () => {
+      const worktree = await mkdtemp(join(dir, "sandbox-network-"));
+      const result = await spawnSandboxShell(
+        'test "$(id -u)" -ne 0 && node -e \'const net = require("node:net"); const socket = net.connect(443, "192.0.2.1"); socket.on("connect", () => process.exit(1)); socket.on("error", () => process.exit(0)); socket.setTimeout(2000, () => process.exit(0));\'',
+        {
+          cwd: worktree,
+          env: {},
+          timeoutMs: 10000,
+          logPath: join(dir, "sandbox-network.log"),
+        },
+      );
+      assert.deepEqual(result, { exitCode: 0 });
     });
 
     it("terminates long-running checks at the timeout", async () => {

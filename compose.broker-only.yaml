@@ -10,7 +10,12 @@ services:
     pids_limit: 512
     mem_limit: 8g
     cpus: 4
+    networks: [egress]
     environment:
+      HTTPS_PROXY: "${AIR_BROKER_EGRESS_PROXY:?set trusted egress proxy}"
+      HTTP_PROXY: "${AIR_BROKER_EGRESS_PROXY:?set trusted egress proxy}"
+      https_proxy: "${AIR_BROKER_EGRESS_PROXY:?set trusted egress proxy}"
+      http_proxy: "${AIR_BROKER_EGRESS_PROXY:?set trusted egress proxy}"
       AIR_AGENT_AUTH_MODE: broker-only
       AIR_AGENT_MODE: headless
       AIR_REPOSITORY: "${AIR_REPOSITORY:?set repository}"
@@ -35,3 +40,9 @@ services:
         read_only: true
         bind:
           create_host_path: false
+
+
+networks:
+  egress:
+    external: true
+    name: "${AIR_BROKER_EGRESS_NETWORK:?set internal egress network}"

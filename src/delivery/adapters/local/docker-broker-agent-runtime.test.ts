@@ -7,12 +7,15 @@ import { describe, it } from "node:test";
 import { DeliveryPhase } from "../../domain/state-machine.js";
 import {
   DockerBrokerAgentRuntime,
+  validateInternalNetwork,
   type BrokerAgentDockerOptions,
 } from "./docker-broker-agent-runtime.js";
 
 const now = 1_800_000_000_000;
 const options: BrokerAgentDockerOptions = {
   composeFile: "/trusted/compose.broker-only.yaml",
+  egressNetwork: "air-egress",
+  egressProxy: "http://proxy:3128",
   dockerSocket: "/var/run/docker.sock",
   pushSocket: "/trusted/push.sock",
   commandSocket: "/trusted/commands.sock",
@@ -56,6 +59,7 @@ describe("DockerBrokerAgentRuntime", () => {
         sockets.push(path);
       },
       () => now,
+      verify,
     );
 
     await runtime.start(7, checkout);
@@ -91,6 +95,8 @@ describe("DockerBrokerAgentRuntime", () => {
           AIR_AGENT_CHECKOUT_TOKEN: checkout.token,
           AIR_AGENT_CHECKOUT_EXPIRES_AT: "1800000060",
           AIR_PUSH_REPOSITORY_ID: "42",
+          AIR_BROKER_EGRESS_NETWORK: options.egressNetwork,
+          AIR_BROKER_EGRESS_PROXY: options.egressProxy,
           AIR_PUSH_SOCKET_HOST: options.pushSocket,
           AIR_AGENT_COMMAND_SOCKET_HOST: options.commandSocket,
           ANTHROPIC_API_KEY: "model-key",
@@ -109,6 +115,7 @@ describe("DockerBrokerAgentRuntime", () => {
       unexpected,
       verify,
       () => now,
+      verify,
     );
 
     await assert.rejects(runtime.start(0, checkout), /Invalid issue/);
@@ -129,6 +136,7 @@ describe("DockerBrokerAgentRuntime", () => {
       unexpected,
       verify,
       () => now,
+      verify,
     );
     await assert.rejects(shared.start(7, checkout), /Distinct sockets/);
     const absent = new DockerBrokerAgentRuntime(
@@ -138,6 +146,7 @@ describe("DockerBrokerAgentRuntime", () => {
         throw new Error("Absent socket");
       },
       () => now,
+      verify,
     );
     await assert.rejects(absent.start(7, checkout), /Absent socket/);
   });
@@ -151,6 +160,7 @@ describe("DockerBrokerAgentRuntime", () => {
       },
       verify,
       () => now,
+      verify,
     );
     const launch = {
       issue: 7,
@@ -183,6 +193,7 @@ describe("DockerBrokerAgentRuntime", () => {
       },
       verify,
       () => now,
+      verify,
     );
 
     await assert.rejects(runtime.start(7, checkout), {
@@ -210,6 +221,9 @@ describe("DockerBrokerAgentRuntime", () => {
       const runtime = new DockerBrokerAgentRuntime(
         { ...options, pushSocket: paths[0], commandSocket: paths[1] },
         async () => {},
+        undefined,
+        Date.now,
+        verify,
       );
 
       await runtime.verifyTransport(7);
@@ -223,5 +237,42 @@ describe("DockerBrokerAgentRuntime", () => {
       }
       await rm(directory, { recursive: true, force: true });
     }
+  });
+});
+
+describe("broker network preflight", () => {
+  it("requires an IPv4-only internal bridge", () => {
+    const network = {
+      Name: options.egressNetwork,
+      Driver: "bridge",
+      Internal: true,
+      EnableIPv6: false,
+    };
+    validateInternalNetwork(JSON.stringify([network]), options.egressNetwork);
+    for (const change of [
+      { Internal: false },
+      { EnableIPv6: true },
+      { Driver: "host" },
+      { Name: "other" },
+    ])
+      assert.throws(() =>
+        validateInternalNetwork(
+          JSON.stringify([{ ...network, ...change }]),
+          options.egressNetwork,
+        ),
+      );
+  });
+
+  it("never launches after network verification fails", async () => {
+    const runtime = new DockerBrokerAgentRuntime(
+      options,
+      async () => assert.fail("unexpected launch"),
+      verify,
+      () => now,
+      async () => {
+        throw new Error("unsafe network");
+      },
+    );
+    await assert.rejects(runtime.start(7, checkout), /unsafe network/);
   });
 });

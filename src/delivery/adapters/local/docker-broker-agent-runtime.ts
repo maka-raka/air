@@ -14,6 +14,8 @@ import {
 export type BrokerAgentDockerOptions = Readonly<{
   composeFile: string;
   dockerSocket: string;
+  egressNetwork: string;
+  egressProxy: string;
   pushSocket: string;
   commandSocket: string;
   repository: string;
@@ -38,7 +40,48 @@ type Runner = (
 
 type SocketVerifier = (path: string, expected: BrokerIdentity) => Promise<void>;
 
+type NetworkVerifier = (options: BrokerAgentDockerOptions) => Promise<void>;
+
 const run = promisify(execFile);
+const BridgeDriver = "bridge";
+
+export function validateInternalNetwork(text: string, name: string): void {
+  const networks = JSON.parse(text) as {
+    Name?: string;
+    Driver?: string;
+    Internal?: boolean;
+    EnableIPv6?: boolean;
+  }[];
+  const network = networks[0];
+  if (networks.length !== 1 || network?.Name !== name)
+    throw new Error("Broker egress network mismatch");
+  if (network.Driver !== BridgeDriver || network.Internal !== true)
+    throw new Error("Broker egress network must be an internal bridge");
+  if (network.EnableIPv6 !== false)
+    throw new Error("Broker egress network must disable IPv6");
+}
+
+async function requireInternalNetwork(
+  options: BrokerAgentDockerOptions,
+): Promise<void> {
+  const result = await run(
+    "docker",
+    [
+      "--host",
+      `unix://${options.dockerSocket}`,
+      "network",
+      "inspect",
+      options.egressNetwork,
+    ],
+    {
+      env: { PATH: options.path, HOME: options.home },
+      timeout: 15000,
+      maxBuffer: 1024 * 1024,
+    },
+  );
+  validateInternalNetwork(result.stdout, options.egressNetwork);
+}
+
 const PrivateSocket = 0o600;
 const PermissionMask = 0o777;
 const MinValidityMs = 30_000;
@@ -72,6 +115,7 @@ export class DockerBrokerAgentRuntime {
     private readonly runner: Runner = runDocker,
     private readonly verifySocket: SocketVerifier = requireSocket,
     private readonly now: () => number = Date.now,
+    private readonly verifyNetwork: NetworkVerifier = requireInternalNetwork,
   ) {}
 
   async verifyTransport(issue: number): Promise<void> {
@@ -90,6 +134,7 @@ export class DockerBrokerAgentRuntime {
       repositoryId,
       issue,
     });
+    await this.verifyNetwork(this.options);
   }
 
   start(issue: number, checkout: Checkout): Promise<void> {
@@ -186,6 +231,8 @@ export class DockerBrokerAgentRuntime {
       ),
       AIR_PUSH_REPOSITORY_ID: String(options.repositoryId),
       AIR_PUSH_SOCKET_HOST: options.pushSocket,
+      AIR_BROKER_EGRESS_NETWORK: options.egressNetwork,
+      AIR_BROKER_EGRESS_PROXY: options.egressProxy,
       AIR_AGENT_COMMAND_SOCKET_HOST: options.commandSocket,
       ANTHROPIC_API_KEY: options.anthropicApiKey,
       CLAUDE_CODE_OAUTH_TOKEN: options.claudeOAuthToken,
