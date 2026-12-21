@@ -22,6 +22,7 @@ import type { DeliveryMode } from "../domain/delivery-mode.js";
 import {
   demoRepository,
   initProject,
+  initRepositoryNotice,
   parseLenses,
   renderInit,
   renderTemplates,
@@ -623,6 +624,8 @@ export function initArgs(args: readonly string[]): InitArgs {
 
 async function init(args: readonly string[]): Promise<void> {
   const { lenses, demo } = initArgs(args);
+  const notice = await initRepositoryNotice(process.cwd(), demo);
+  if (notice) console.warn(notice);
   const setup = demo
     ? {
         repository: demo,

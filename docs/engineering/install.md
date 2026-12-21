@@ -4,7 +4,22 @@ This guide connects a repository to AIR with the local poller. Read [Repository 
 
 Requires **Node.js 24 or later** (`engines` in `package.json`). npm only warns on an older Node; AIR is not tested there.
 
+## Before creating service accounts
+
+For personal-account repositories, separate collaborator accounts cannot obtain
+repository-scoped fine-grained PATs for someone else's repository. Do not use a
+classic broad-scope PAT as a substitute: use a free organization with bot
+accounts as **members**, or the scoped GitHub App approach (see #91; broker-only
+setup and actual App permissions must still be verified). `air init` performs a
+read-only owner lookup through the authenticated GitHub CLI and `air doctor`
+reads owner metadata. If unavailable, they report unknown rather than assume
+organization ownership.
+
 ## Try it (demo mode, throwaway repository only)
+
+The same personal-repository collaborator-token limitation applies to demo
+mode. Choose an organization-owned throwaway target with the required
+repository-scoped agent credential, not a classic PAT.
 
 To see AIR work before setting it up properly, use demo mode on a new, empty, preferably private repository you can throw away. It skips the repository hardening, makes you both operator and approver, and puts every key and token in one local file. It is **not production-safe** ([ADR-0014](../architecture/adr/0014-demo-mode.md)).
 

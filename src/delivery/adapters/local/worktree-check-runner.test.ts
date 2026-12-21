@@ -503,17 +503,21 @@ describe(
     it("kills detached child processes and verifies container cleanup", async () => {
       const worktree = await mkdtemp(join(dir, "sandbox-detached-"));
       const logPath = join(dir, "sandbox-detached.log");
-      const command = `node -e 'const child=require("node:child_process").spawn(process.execPath,["-e","setTimeout(()=>console.log(\"escaped\"),4000)"],{detached:true,stdio:"inherit"}); child.unref(); console.log("child-started"); setTimeout(()=>{},30000);'`;
+      const command = `node -e 'const child=require("node:child_process").spawn(process.execPath,["-e","setTimeout(()=>console.log(424242),4000)"],{detached:true,stdio:"inherit"}); child.unref(); console.log("child-started"); setTimeout(()=>{},30000);'`;
       const result = await spawnSandboxShell(command, {
         cwd: worktree,
         env: {},
         timeoutMs: 2000,
         logPath,
       });
-      assert.deepEqual(result, { exitCode: null });
+      assert.deepEqual(
+        result,
+        { exitCode: null },
+        await readFile(logPath, "utf8"),
+      );
       assert.match(await readFile(logPath, "utf8"), /child-started/);
       await new Promise((resolve) => setTimeout(resolve, 2500));
-      assert.doesNotMatch(await readFile(logPath, "utf8"), /escaped/);
+      assert.doesNotMatch(await readFile(logPath, "utf8"), /^424242$/m);
     });
 
     it("terminates long-running checks at the timeout", async () => {

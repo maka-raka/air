@@ -18,6 +18,11 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run quality:check
+      - name: Verify release package regression
+        run: |
+          python3 tools/security/verify-package-test.py
+          file=$(npm pack --silent --ignore-scripts)
+          python3 tools/security/verify-package.py "$file"
   sandbox-integration:
     name: sandbox-integration
     runs-on: ubuntu-latest

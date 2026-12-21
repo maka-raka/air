@@ -67,25 +67,7 @@ jobs:
           set -euo pipefail
           npm run build
           file=$(npm pack --silent --ignore-scripts)
-          python3 - "$file" <<'PYTHON'
-          import json, sys, tarfile
-          from pathlib import PurePosixPath
-          with tarfile.open(sys.argv[1], "r:gz") as archive:
-              paths = set()
-              for entry in archive.getmembers():
-                  path = PurePosixPath(entry.name)
-                  assert entry.isfile(), f"Unexpected archive member: {entry.name}"
-                  assert path.parts[0] == "package" and ".." not in path.parts
-                  relative = str(path.relative_to("package"))
-                  allowed = relative in {"README.md", "LICENSE", "package.json", ".env.example"}
-                  allowed |= relative.startswith("dist/src/") and relative.endswith(".js") and not relative.endswith(".test.js")
-                  allowed |= relative.startswith("templates/")
-                  assert allowed, f"Unexpected package file: {relative}"
-                  paths.add(relative)
-              manifest = json.load(archive.extractfile("package/package.json"))
-              for target in manifest["bin"].values():
-                  assert target in paths, f"Missing executable: {target}"
-          PYTHON
+          python3 tools/security/verify-package.py "$file"
           sha256sum "$file" > SHA256SUMS
           echo "file=$file" >> "$GITHUB_OUTPUT"
 

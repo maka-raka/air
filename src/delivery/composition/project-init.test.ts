@@ -26,6 +26,7 @@ import {
   templatesBehind,
   updateTemplates,
   initProject,
+  initRepositoryNotice,
   renderInit,
   DEMO_LENSES,
   DEMO_TEMPLATES,
@@ -502,5 +503,68 @@ describe("parseLenses", () => {
     assert.deepEqual(parseLenses(" privacy, cost "), ["privacy", "cost"]);
     assert.deepEqual(parseLenses("all"), [...OPTIONAL_LENSES]);
     assert.throws(() => parseLenses("i18n"), /Unknown lens: i18n/);
+  });
+});
+
+describe("initial repository ownership diagnosis", () => {
+  it("warns before setup for personal repos using origin metadata", async () => {
+    const calls: string[][] = [];
+    const result = await initRepositoryNotice(
+      "/fixture",
+      undefined,
+      async (file, args) => {
+        calls.push([file, ...args]);
+        return file === "git" ? "git@github.com:owner/project.git" : "User";
+      },
+    );
+    assert.match(
+      result ?? "",
+      /fine-grained tokens.*organization.*GitHub Apps/,
+    );
+    assert.deepEqual(calls, [
+      ["git", "remote", "get-url", "origin"],
+      [
+        "gh",
+        "api",
+        "--hostname",
+        "github.com",
+        "repos/owner/project",
+        "--jq",
+        ".owner.type",
+      ],
+    ]);
+  });
+  it("checks the explicit demo target and permits organization setup", async () => {
+    const result = await initRepositoryNotice(
+      "/fixture",
+      "org/demo",
+      async (file, args) => {
+        assert.equal(file, "gh");
+        assert.ok(args.includes("repos/org/demo"));
+        return "Organization";
+      },
+    );
+    assert.equal(result, null);
+  });
+  it("reports unknown metadata without exposing remote URL or CLI errors", async () => {
+    const invalid = await initRepositoryNotice(
+      "/fixture",
+      undefined,
+      async (file) => {
+        assert.equal(file, "git");
+        return "https://secret@github.com/owner/repo";
+      },
+    );
+    assert.match(invalid ?? "", /not verified/);
+    assert.doesNotMatch(invalid ?? "", /secret/);
+    const offline = await initRepositoryNotice(
+      "/fixture",
+      "owner/repo",
+      async () => {
+        throw Error("secret");
+      },
+    );
+    assert.match(offline ?? "", /not verified/);
+    assert.doesNotMatch(offline ?? "", /secret/);
   });
 });

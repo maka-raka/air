@@ -23,6 +23,8 @@ export type EnvironmentProtection = Readonly<{
   branchRestricted: boolean;
 }>;
 
+export const PersonalRepositoryWarning =
+  "Personal repository: fine-grained tokens of collaborator accounts cannot reach a user-owned repository; use an organization with bot members or scoped GitHub Apps and verify permissions. Legacy collaborator credentials are not an isolated agent boundary.";
 export const RepositoryOwnerType = {
   User: "User",
   Organization: "Organization",
@@ -93,7 +95,7 @@ export class GitHubHardeningChecklist {
         owner === RepositoryOwnerType.User
           ? AuditFindings.warn(
               "repository.owner-type",
-              "Personal repository: legacy collaborator credentials do not establish a strong read-only agent boundary; use scoped GitHub Apps and verify permissions",
+              PersonalRepositoryWarning,
             )
           : AuditFindings.pass(
               "repository.owner-type",
