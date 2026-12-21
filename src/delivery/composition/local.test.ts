@@ -64,6 +64,8 @@ class FakeGitHub {
   checks = "success";
   statuses: unknown[] = [];
   branchHead = BASELINE;
+  pullBranch = "air/issue-42";
+  pullHead = BASELINE;
   mergeApproved = false;
 
   /** An agent-authored record comment (author 77). */
@@ -153,7 +155,7 @@ class FakeGitHub {
       return respond({
         number: 57,
         state: "open",
-        head: { sha: BASELINE, ref: "air/issue-42", repo: { id: 123 } },
+        head: { sha: this.pullHead, ref: this.pullBranch, repo: { id: 123 } },
         base: { ref: "main", repo: { id: 123, default_branch: "main" } },
       });
     if (path === `/commits/${BASELINE}/check-runs`)
@@ -385,6 +387,32 @@ describe("local composition", () => {
       await poller.pollOnce();
 
       assert.deepEqual(github.labels, [expected]);
+    });
+  }
+
+  for (const [name, branch, reported] of [
+    ["wrong issue", "air/issue-999", BASELINE],
+    ["stale revision", "air/issue-42", NEXT],
+    ["no revision", "air/issue-42", undefined],
+  ] as const) {
+    it(`rejects green PR evidence for ${name}`, async () => {
+      const github = new FakeGitHub();
+      github.setState("air:build:waiting");
+      github.pullBranch = branch;
+      const poller = await composeLocal(
+        config(join(stateDir, "binding-" + name)),
+        github.request,
+      );
+      await poller.pollOnce();
+      github.addRecord(6000, {
+        kind: "report",
+        phase: "build",
+        at: "2026-11-10T12:00:00Z",
+        facts: { pullRequest: 57, headSha: reported },
+      });
+      github.addComment(6001, "/air advance review");
+      await poller.pollOnce();
+      assert.deepEqual(github.labels, ["air:build:waiting"]);
     });
   }
 

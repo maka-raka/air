@@ -173,7 +173,14 @@ export async function composeCheck(
     },
     audit,
     { now: () => new Date(), runTtlMs: config.runTtlMs },
-    evidence,
+    evidence
+      ? {
+          publish: async (issue, pullRequest, sha, run) => {
+            await admission?.verify();
+            return evidence.publish(issue, pullRequest, sha, run);
+          },
+        }
+      : undefined,
   );
 }
 

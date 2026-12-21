@@ -1,3 +1,4 @@
+import { matchesDeliveryPull } from "./pull-request-http-adapter.js";
 import {
   GitHubCompareContains,
   GitHubDeploymentState,
@@ -23,6 +24,12 @@ import {
 export type EnvironmentNames = Readonly<Record<DeploymentEnvironment, string>>;
 
 const SHA = /^[0-9a-f]{7,40}$/;
+const HumanUser = "User";
+const DecisiveReviews = [
+  GitHubReviewState.Approved,
+  "CHANGES_REQUESTED",
+  "DISMISSED",
+];
 const INCLUDED = values(GitHubCompareContains);
 
 function notFound(error: unknown): boolean {
@@ -47,6 +54,10 @@ export class GitHubDeploymentHttpAdapter
   constructor(
     private readonly client: GitHubRestClient,
     private readonly environments: EnvironmentNames,
+    private readonly scope?: Readonly<{
+      repositoryId: number;
+      serviceIds: readonly number[];
+    }>,
   ) {}
 
   async succeeded(
@@ -74,7 +85,11 @@ export class GitHubDeploymentHttpAdapter
     return object(status) && status.state === GitHubDeploymentState.Success;
   }
 
-  async pullRequest(pullRequest: number): Promise<MergedPullRequest | null> {
+  async pullRequest(
+    pullRequest: number,
+    issue?: number,
+    expectedHead?: string,
+  ): Promise<MergedPullRequest | null> {
     if (!Number.isSafeInteger(pullRequest) || pullRequest < 1)
       throw new Error("Invalid pull request number");
     let data: unknown;
@@ -85,6 +100,17 @@ export class GitHubDeploymentHttpAdapter
       throw error;
     }
     if (!object(data)) throw invalidResponse("Invalid pull request payload");
+    if (
+      this.scope &&
+      !matchesDeliveryPull(
+        data,
+        this.scope.repositoryId,
+        pullRequest,
+        issue,
+        expectedHead,
+      )
+    )
+      return null;
     const reviews = list(
       await this.client.call(
         HttpMethod.Get,
@@ -95,13 +121,37 @@ export class GitHubDeploymentHttpAdapter
     const mergeSha = data.merge_commit_sha;
     return {
       merged: data.merged === true,
-      approved: reviews.some(
-        (review) =>
-          object(review) && review.state === GitHubReviewState.Approved,
-      ),
+      approved: this.approved(reviews, expectedHead),
       mergeCommitSha:
         typeof mergeSha === "string" && SHA.test(mergeSha) ? mergeSha : null,
     };
+  }
+
+  private approved(
+    reviews: readonly unknown[],
+    expectedHead?: string,
+  ): boolean {
+    if (!this.scope)
+      return reviews.some(
+        (review) =>
+          object(review) && review.state === GitHubReviewState.Approved,
+      );
+    if (!expectedHead || reviews.length >= 100) return false;
+    const latest = new Map<number, Record<string, unknown>>();
+    for (const review of reviews) {
+      if (!object(review) || !object(review.user)) continue;
+      const id = review.user.id;
+      if (typeof id !== "number" || !Number.isSafeInteger(id)) continue;
+      if (this.scope.serviceIds.includes(id) || review.user.type !== HumanUser)
+        continue;
+      if (!DecisiveReviews.includes(String(review.state))) continue;
+      latest.set(id, review);
+    }
+    return [...latest.values()].some(
+      (review) =>
+        review.state === GitHubReviewState.Approved &&
+        review.commit_id === expectedHead,
+    );
   }
 
   async contains(sha: string, commit: string): Promise<boolean> {
