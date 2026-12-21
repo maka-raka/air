@@ -4,6 +4,7 @@ import type {
   AccountSetting,
   Known,
 } from "../../application/repository-audit.js";
+import { RepositoryOwnerType } from "./github-hardening-checklist.js";
 import type {
   BranchProtection,
   EnvironmentProtection,
@@ -171,6 +172,7 @@ export class GitHubRepositorySettingsHttpAdapter implements RepositorySettingsRe
       : unknown<Json | null>(NEEDS_ADMIN);
     return {
       private: repo.private === true,
+      ownerType: this.ownerType(repo.owner),
       defaultBranch: branch,
       branch: this.protection(rules, classic),
       bypassActors: await this.bypass(rules, classic),
@@ -179,6 +181,15 @@ export class GitHubRepositorySettingsHttpAdapter implements RepositorySettingsRe
       environments: await this.environments(),
       accounts: await this.accounts(),
     };
+  }
+
+  private ownerType(owner: unknown): Known<RepositoryOwnerType> {
+    if (!object(owner)) return unknown("Repository owner type unavailable");
+    if (owner.type === RepositoryOwnerType.User)
+      return knownValue(RepositoryOwnerType.User);
+    if (owner.type === RepositoryOwnerType.Organization)
+      return knownValue(RepositoryOwnerType.Organization);
+    return unknown("Unrecognized repository owner type");
   }
 
   private async get(path: string): Promise<unknown> {

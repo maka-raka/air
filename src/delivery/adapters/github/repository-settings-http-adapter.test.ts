@@ -32,6 +32,7 @@ function api(admin: boolean, overrides: Record<string, unknown> = {}) {
   const routes: Record<string, unknown> = {
     "": {
       private: true,
+      owner: { type: "Organization" },
       default_branch: "main",
       permissions: { admin },
     },
@@ -86,6 +87,10 @@ describe("GitHubRepositorySettingsHttpAdapter", () => {
     const settings = await adapter.read();
 
     assert.equal(settings.private, true);
+    assert.deepEqual(settings.ownerType, {
+      known: true,
+      value: "Organization",
+    });
     assert.deepEqual(settings.branch, {
       known: true,
       value: {

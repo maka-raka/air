@@ -23,9 +23,17 @@ export type EnvironmentProtection = Readonly<{
   branchRestricted: boolean;
 }>;
 
+export const RepositoryOwnerType = {
+  User: "User",
+  Organization: "Organization",
+} as const;
+export type RepositoryOwnerType =
+  (typeof RepositoryOwnerType)[keyof typeof RepositoryOwnerType];
+
 /** GitHub repository settings, as far as the reading token can see them. */
 export type RepositorySettings = Readonly<{
   private: boolean;
+  ownerType: Known<RepositoryOwnerType>;
   defaultBranch: string;
   branch: Known<BranchProtection>;
   /** Who may bypass the default-branch rules; empty when nobody. */
@@ -81,6 +89,17 @@ export class GitHubHardeningChecklist {
   /** Everything else on the checklist. */
   evaluate(settings: RepositorySettings): readonly AuditFinding[] {
     return [
+      ...known(settings.ownerType, ["repository.owner-type"], (owner) => [
+        owner === RepositoryOwnerType.User
+          ? AuditFindings.warn(
+              "repository.owner-type",
+              "Personal repository: legacy collaborator credentials do not establish a strong read-only agent boundary; use scoped GitHub Apps and verify permissions",
+            )
+          : AuditFindings.pass(
+              "repository.owner-type",
+              "Organization-owned repository (still verify service account permissions and plan)",
+            ),
+      ]),
       check(
         "repository.private",
         settings.private,

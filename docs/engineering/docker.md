@@ -213,6 +213,12 @@ installation token has been issued or direct push denied in this test suite.
 
 ### Opt-in broker-only Docker agent (#124)
 
+**Security upgrade:** the manual and queue launchers now require explicit
+`AIR_BROKER_EGRESS_NETWORK` and `AIR_BROKER_EGRESS_PROXY`, backed by a trusted
+internal bridge and separately enforced proxy/host firewall. See
+[the operator acceptance checklist](security-hardening-sprint.md) before running
+this service. An internal bridge alone does not enforce the full egress policy.
+
 Run from a **trusted AIR checkout**, never from the issue branch or inside
 the agent. This is a standalone manual launch, not an overlay and not the
 existing automatic launcher. Use a local Linux Docker daemon. Build the
