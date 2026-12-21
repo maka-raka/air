@@ -1,9 +1,15 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { copyFile, mkdir, mkdtemp, open, readFile, rm } from "node:fs/promises";
+import { constants } from "node:fs";
+import { mkdir, mkdtemp, open, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { EgressProfile } from "./egress-connect-proxy.js";
+import {
+  readEgressSettings,
+  requireInternalNetwork,
+} from "./docker-egress-network.js";
 import type {
   CheckRun,
   CheckRunnerPort,
@@ -126,6 +132,76 @@ export function validateDependencyLockfile(lockfileText: string): void {
   }
 }
 
+/** Open only regular, bounded files, without following links to the host. */
+export async function readDependencyManifest(path: string): Promise<string> {
+  const maxBytes = 16 * 1024 * 1024;
+  const file = await open(
+    path,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
+  try {
+    const metadata = await file.stat();
+    assert.ok(metadata.isFile(), "Dependency input must be a regular file");
+    assert.equal(
+      metadata.nlink,
+      1,
+      "Hard-linked dependency input is not allowed",
+    );
+    assert.ok(metadata.size <= maxBytes, "Dependency input exceeds size limit");
+    const buffer = Buffer.alloc(maxBytes + 1);
+    let offset = 0;
+    while (offset < buffer.length) {
+      const { bytesRead } = await file.read(
+        buffer,
+        offset,
+        buffer.length - offset,
+        offset,
+      );
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+    assert.ok(offset <= maxBytes, "Dependency input exceeds size limit");
+    return buffer.subarray(0, offset).toString("utf8");
+  } finally {
+    await file.close();
+  }
+}
+
+/** Only ordinary registry ranges/tags in the root manifest. No alternate installers or workspace links. */
+export function validateDependencyManifest(text: string): boolean {
+  const manifest = JSON.parse(text) as {
+    dependencies?: Record<string, string>;
+    devDependencies?: Record<string, string>;
+    optionalDependencies?: Record<string, string>;
+    peerDependencies?: Record<string, string>;
+    overrides?: unknown;
+    workspaces?: unknown;
+  };
+  assert.equal(
+    manifest.overrides,
+    undefined,
+    "Dependency overrides are not supported in the sandbox",
+  );
+  assert.equal(
+    manifest.workspaces,
+    undefined,
+    "Workspaces are not supported in the sandbox",
+  );
+  const specs = [
+    manifest.dependencies,
+    manifest.devDependencies,
+    manifest.optionalDependencies,
+    manifest.peerDependencies,
+  ].flatMap((group) => Object.values(group ?? {}));
+  for (const spec of specs) {
+    assert.ok(
+      typeof spec === "string" && /^[0-9A-Za-z.*^~<>=| +_-]+$/.test(spec),
+      "Only registry dependency ranges are allowed",
+    );
+  }
+  return specs.length > 0;
+}
+
 async function prepareDependencies(
   cwd: string,
   controlDir: string,
@@ -134,28 +210,35 @@ async function prepareDependencies(
   timeoutMs: number,
 ): Promise<boolean> {
   const manifestPath = join(cwd, "package.json");
-  const manifestText = await readFile(manifestPath, "utf8").catch(
+  const manifestText = await readDependencyManifest(manifestPath).catch(
     (error: NodeJS.ErrnoException) => {
       if (error.code === FILE_NOT_FOUND) return "{}";
       throw error;
     },
   );
-  const manifest = JSON.parse(manifestText) as {
-    dependencies?: Record<string, string>;
-    devDependencies?: Record<string, string>;
-  };
-  const hasDependencies =
-    Object.keys(manifest.dependencies ?? {}).length > 0 ||
-    Object.keys(manifest.devDependencies ?? {}).length > 0;
-  if (!hasDependencies) return false;
+  if (!validateDependencyManifest(manifestText)) return false;
 
   const manifestsDir = join(controlDir, "manifests");
   await mkdir(manifestsDir, { mode: 0o700 });
-  await copyFile(manifestPath, join(manifestsDir, "package.json"));
+  await writeFile(join(manifestsDir, "package.json"), manifestText, {
+    mode: 0o644,
+  });
   // Missing lockfiles fail closed. Never copy a project-controlled .npmrc.
   const lockfilePath = join(cwd, "package-lock.json");
-  validateDependencyLockfile(await readFile(lockfilePath, "utf8"));
-  await copyFile(lockfilePath, join(manifestsDir, "package-lock.json"));
+  const lockfileText = await readDependencyManifest(lockfilePath);
+  validateDependencyLockfile(lockfileText);
+  await writeFile(join(manifestsDir, "package-lock.json"), lockfileText, {
+    mode: 0o644,
+  });
+  const egress = readEgressSettings(
+    process.env.AIR_SANDBOX_EGRESS_NETWORK ?? "",
+    process.env.AIR_SANDBOX_EGRESS_PROXY ?? "",
+  );
+  await requireInternalNetwork(
+    egress,
+    { PATH: process.env.PATH },
+    EgressProfile.Registry,
+  );
   await execFileAsync("docker", ["volume", "create", volumeName], {
     timeout: 15000,
     env: { PATH: process.env.PATH },
@@ -169,6 +252,19 @@ async function prepareDependencies(
       preparationName,
       "--pull",
       "never",
+      "--network",
+      egress.egressNetwork,
+      "--dns",
+      "127.0.0.1",
+      "--env",
+      "HTTPS_PROXY=" + egress.egressProxy,
+      "--env",
+      "HTTP_PROXY=" + egress.egressProxy,
+      "--env",
+      "npm_config_https_proxy=" + egress.egressProxy,
+      "--env",
+      "npm_config_proxy=" + egress.egressProxy,
+      "--read-only",
       "--cap-drop",
       "ALL",
       "--security-opt",
@@ -201,6 +297,8 @@ async function prepareDependencies(
       "npm_config_cache=/tmp/npm-cache",
       "--env",
       "npm_config_userconfig=/dev/null",
+      "--env",
+      "npm_config_registry=https://registry.npmjs.org/",
       SANDBOX_IMAGE,
       "npm",
       "ci",
@@ -315,9 +413,9 @@ export const spawnSandboxShell: ShellRunner = async (command, options) => {
     "--cpus",
     "2",
     "--user",
-    String(process.getuid?.() ?? 65534) +
+    String(process.getuid?.() || 65534) +
       ":" +
-      String(process.getgid?.() ?? 65534),
+      String(process.getgid?.() || 65534),
     "--workdir",
     "/workspace",
     "--tmpfs",

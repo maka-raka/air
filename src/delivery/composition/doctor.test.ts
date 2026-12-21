@@ -273,7 +273,7 @@ describe("composeDoctor", () => {
     assert.match(renderDoctor(findings), /main accepts direct pushes/);
     assert.match(
       renderDoctor(findings),
-      /3 ok, 9 failed, 2 unknown, 1 warning\(s\)$/,
+      /3 ok, 9 failed, 3 unknown, 1 warning\(s\)$/,
     );
   });
 });

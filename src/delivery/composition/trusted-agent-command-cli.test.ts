@@ -69,3 +69,17 @@ describe("trusted agent command configuration", () => {
     );
   });
 });
+
+it("requires branch integrity config for lite command broker", () => {
+  assert.throws(
+    () => readTrustedAgentCommandConfig({ ...environment, AIR_MODE: "lite" }),
+    /TRUSTED_HEAD/,
+  );
+  const config = readTrustedAgentCommandConfig({
+    ...environment,
+    AIR_MODE: "lite",
+    AIR_LITE_TRUSTED_HEAD: "a".repeat(40),
+    AIR_LITE_INTEGRITY_FILE: "/private/checkpoint",
+  });
+  assert.equal(config.integrity?.file, "/private/checkpoint");
+});

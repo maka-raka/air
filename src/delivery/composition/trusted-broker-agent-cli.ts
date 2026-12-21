@@ -4,6 +4,7 @@ import {
   DockerBrokerAgentRuntime,
   type BrokerAgentDockerOptions,
 } from "../adapters/local/docker-broker-agent-runtime.js";
+import { readEgressSettings } from "../adapters/local/docker-egress-network.js";
 import { isEntryPoint, required, type Env } from "./config.js";
 import {
   readTrustedCheckoutCredentialConfig,
@@ -34,6 +35,10 @@ export function readBrokerAgentBaseConfig(env: Env) {
   if (!anthropicApiKey.trim() && !claudeOAuthToken.trim())
     throw new Error("Missing Claude credential");
   const docker: Omit<BrokerAgentDockerOptions, "commandSocket"> = {
+    ...readEgressSettings(
+      required(env, "AIR_BROKER_EGRESS_NETWORK"),
+      required(env, "AIR_BROKER_EGRESS_PROXY"),
+    ),
     composeFile: resolve("compose.broker-only.yaml"),
     dockerSocket: absolutePath(
       env.AIR_BROKER_DOCKER_SOCKET ?? "/var/run/docker.sock",

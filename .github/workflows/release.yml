@@ -19,16 +19,39 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
     outputs:
       file: ${{ steps.pack.outputs.file }}
+      tag_object: ${{ steps.origin.outputs.tag_object }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Require tested main commit
+        id: origin
+        env:
+          TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]
+          commit=$(git rev-parse "refs/tags/$TAG^{commit}")
+          [[ "$commit" == "$(git rev-parse HEAD)" ]]
+          git merge-base --is-ancestor "$commit" refs/remotes/origin/main
+          for workflow in delivery-core.yml docker.yml security-scan.yml; do
+            result=$(gh api --method GET "repos/$REPO/actions/workflows/$workflow/runs" \
+              -f branch=main -f event=push -f head_sha="$commit" -F per_page=1 \
+              --jq '.workflow_runs[0].conclusion // "missing"')
+            [[ "$result" == success ]] || { echo "$workflow: $result" >&2; exit 1; }
+          done
+          echo "tag_object=$(git rev-parse "refs/tags/$TAG")" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version-file: .nvmrc
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm audit --audit-level=high --ignore-scripts
       - run: npm run quality:check
 
       - name: Check the tag matches package.json
@@ -44,6 +67,7 @@ jobs:
           set -euo pipefail
           npm run build
           file=$(npm pack --silent --ignore-scripts)
+          python3 tools/security/verify-package.py "$file"
           sha256sum "$file" > SHA256SUMS
           echo "file=$file" >> "$GITHUB_OUTPUT"
 
@@ -75,6 +99,7 @@ jobs:
           set -euo pipefail
           [[ "$FILE" =~ ^air-delivery-core-[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?\.tgz$ ]] || { echo "Unexpected file: $FILE" >&2; exit 1; }
           [[ "$(wc -l < SHA256SUMS)" -eq 1 ]] || { echo "SHA256SUMS must name one file" >&2; exit 1; }
+          [[ "$(awk '{ print $2 }' SHA256SUMS)" == "$FILE" ]]
           sha256sum --check --strict SHA256SUMS
 
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -87,7 +112,11 @@ jobs:
           TAG: ${{ github.ref_name }}
           FILE: ${{ needs.build.outputs.file }}
           REPO: ${{ github.repository }}
+          TAG_OBJECT: ${{ needs.build.outputs.tag_object }}
         run: |
+          set -euo pipefail
+          actual=$(gh api "repos/$REPO/git/ref/tags/$TAG" --jq .object.sha)
+          [[ "$actual" == "$TAG_OBJECT" ]] || { echo "Tag moved" >&2; exit 1; }
           # A tag with a suffix (v0.5.0-rc.1) is a pre-release: never "latest".
           prerelease=()
           [[ "$TAG" == *-* ]] && prerelease=(--prerelease)

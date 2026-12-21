@@ -67,3 +67,19 @@ describe("render", () => {
     );
   });
 });
+
+it("requires trusted branch integrity settings and operator public key in lite", () => {
+  assert.throws(
+    () => readCheckConfig({ ...env, AIR_MODE: "lite" }),
+    /TRUSTED_HEAD/,
+  );
+  const config = readCheckConfig({
+    ...env,
+    AIR_MODE: "lite",
+    AIR_LITE_TRUSTED_HEAD: "a".repeat(40),
+    AIR_LITE_INTEGRITY_FILE: "/private/checkpoint",
+    AIR_OPERATOR_PUBLIC_KEY: "operator",
+  });
+  assert.equal(config.integrity?.file, "/private/checkpoint");
+  assert.equal(config.operatorPublicKey, "operator");
+});

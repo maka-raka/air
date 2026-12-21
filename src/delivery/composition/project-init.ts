@@ -1,3 +1,9 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import {
+  PersonalRepositoryWarning,
+  RepositoryOwnerType,
+} from "../adapters/github/github-hardening-checklist.js";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
@@ -12,6 +18,61 @@ import {
 } from "./delivery-policy.js";
 import { DEMO_VARIABLE } from "./demo-mode.js";
 import { KeyRole, keyNames } from "./trust.js";
+
+const exec = promisify(execFile);
+const GitHubOrigin =
+  /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?$/;
+const RepositorySlug = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const OwnerUnknownWarning =
+  "Repository ownership not verified. Before creating collaborator tokens, confirm organization ownership or use scoped GitHub Apps for personal repositories (see install guide).";
+
+type InitCommand = (
+  file: string,
+  args: string[],
+  cwd: string,
+) => Promise<string>;
+const runInitCommand: InitCommand = async (file, args, cwd) =>
+  (
+    await exec(file, args, {
+      cwd,
+      timeout: 5000,
+      maxBuffer: 8192,
+      env: { ...process.env, GH_PROMPT_DISABLED: "1" },
+    })
+  ).stdout.trim();
+
+/** Read-only diagnosis before writing templates. Never include arbitrary remote URLs or CLI errors in output. */
+export async function initRepositoryNotice(
+  root: string,
+  demo?: string,
+  run: InitCommand = runInitCommand,
+): Promise<string | null> {
+  try {
+    const slug =
+      demo ??
+      GitHubOrigin.exec(
+        await run("git", ["remote", "get-url", "origin"], root),
+      )?.[1];
+    if (!slug || !RepositorySlug.test(slug)) return OwnerUnknownWarning;
+    const type = await run(
+      "gh",
+      [
+        "api",
+        "--hostname",
+        "github.com",
+        `repos/${slug}`,
+        "--jq",
+        ".owner.type",
+      ],
+      root,
+    );
+    if (type === RepositoryOwnerType.User) return PersonalRepositoryWarning;
+    if (type === RepositoryOwnerType.Organization) return null;
+    return OwnerUnknownWarning;
+  } catch {
+    return OwnerUnknownWarning;
+  }
+}
 
 /** The installed package root (holds `templates/` and `.env.example`). */
 const PACKAGE_ROOT = fileURLToPath(new URL("../../../../", import.meta.url));

@@ -7,7 +7,10 @@ import {
   AuditStatus,
 } from "../../application/repository-audit.js";
 import type { LocalSettings } from "../../application/repository-audit.js";
-import { GitHubPlatformAudit } from "./github-hardening-checklist.js";
+import {
+  GitHubPlatformAudit,
+  RepositoryOwnerType,
+} from "./github-hardening-checklist.js";
 import type { RepositorySettings } from "./github-hardening-checklist.js";
 
 const protection = {
@@ -21,6 +24,7 @@ const protection = {
 };
 const hardened: RepositorySettings = {
   private: true,
+  ownerType: { known: true, value: RepositoryOwnerType.Organization },
   defaultBranch: "main",
   branch: { known: true, value: protection },
   bypassActors: { known: true, value: [] },
@@ -67,6 +71,26 @@ const statusOf = async (settings: RepositorySettings, id: string) =>
   (await findingsOf(settings)).find((finding) => finding.id === id)?.status;
 
 describe("GitHubPlatformAudit", () => {
+  it("warns about personal repositories and marks unavailable owner metadata unknown", async () => {
+    assert.equal(
+      await statusOf(
+        {
+          ...hardened,
+          ownerType: { known: true, value: RepositoryOwnerType.User },
+        },
+        "repository.owner-type",
+      ),
+      AuditStatus.Warn,
+    );
+    assert.equal(
+      await statusOf(
+        { ...hardened, ownerType: { known: false, reason: "unavailable" } },
+        "repository.owner-type",
+      ),
+      AuditStatus.Unknown,
+    );
+  });
+
   it("passes a hardened repository", async () => {
     const findings = await findingsOf(hardened);
 

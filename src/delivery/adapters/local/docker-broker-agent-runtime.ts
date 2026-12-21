@@ -5,6 +5,8 @@ import type { AgentLaunch } from "../../application/agent-launch.js";
 import type { ExitedRun } from "../../application/recover-dead-runs.js";
 import { DeliveryPhase } from "../../domain/state-machine.js";
 import { BrokerKind, type BrokerIdentity } from "./broker-identity-protocol.js";
+import { EgressProfile } from "./egress-connect-proxy.js";
+import { requireInternalNetwork } from "./docker-egress-network.js";
 import { BrokerSocketIdentityClient } from "./broker-socket-identity-client.js";
 import {
   AgentContainerLabel,
@@ -14,6 +16,8 @@ import {
 export type BrokerAgentDockerOptions = Readonly<{
   composeFile: string;
   dockerSocket: string;
+  egressNetwork: string;
+  egressProxy: string;
   pushSocket: string;
   commandSocket: string;
   repository: string;
@@ -38,7 +42,20 @@ type Runner = (
 
 type SocketVerifier = (path: string, expected: BrokerIdentity) => Promise<void>;
 
+type NetworkVerifier = (options: BrokerAgentDockerOptions) => Promise<void>;
+
 const run = promisify(execFile);
+async function requireBrokerNetwork(
+  options: BrokerAgentDockerOptions,
+): Promise<void> {
+  await requireInternalNetwork(
+    options,
+    { PATH: options.path, HOME: options.home },
+    EgressProfile.Agent,
+    ["--host", `unix://${options.dockerSocket}`],
+  );
+}
+
 const PrivateSocket = 0o600;
 const PermissionMask = 0o777;
 const MinValidityMs = 30_000;
@@ -72,6 +89,7 @@ export class DockerBrokerAgentRuntime {
     private readonly runner: Runner = runDocker,
     private readonly verifySocket: SocketVerifier = requireSocket,
     private readonly now: () => number = Date.now,
+    private readonly verifyNetwork: NetworkVerifier = requireBrokerNetwork,
   ) {}
 
   async verifyTransport(issue: number): Promise<void> {
@@ -90,6 +108,7 @@ export class DockerBrokerAgentRuntime {
       repositoryId,
       issue,
     });
+    await this.verifyNetwork(this.options);
   }
 
   start(issue: number, checkout: Checkout): Promise<void> {
@@ -186,6 +205,8 @@ export class DockerBrokerAgentRuntime {
       ),
       AIR_PUSH_REPOSITORY_ID: String(options.repositoryId),
       AIR_PUSH_SOCKET_HOST: options.pushSocket,
+      AIR_BROKER_EGRESS_NETWORK: options.egressNetwork,
+      AIR_BROKER_EGRESS_PROXY: options.egressProxy,
       AIR_AGENT_COMMAND_SOCKET_HOST: options.commandSocket,
       ANTHROPIC_API_KEY: options.anthropicApiKey,
       CLAUDE_CODE_OAUTH_TOKEN: options.claudeOAuthToken,

@@ -9,6 +9,13 @@ import {
 import { isEntryPoint, required, type Env } from "./config.js";
 import { TrustedAgentCommandRuntime } from "./trusted-agent-command-runtime.js";
 import { TrustedAgentCommandSocketServer } from "./trusted-agent-command-socket-server.js";
+import {
+  readIntegrityConfig,
+  composeIntegrityAdmission,
+} from "./branch-integrity.js";
+import type { IntegrityConfig } from "./branch-integrity.js";
+import { GitHubRestClient } from "../adapters/github/github-rest-client.js";
+import { DeliveryMode } from "../domain/delivery-mode.js";
 import { BrokerKind } from "../adapters/local/broker-identity-protocol.js";
 
 export type TrustedAgentCommandConfig = Readonly<{
@@ -16,6 +23,7 @@ export type TrustedAgentCommandConfig = Readonly<{
   repositoryId: number;
   issue: number;
   directory: string;
+  integrity?: IntegrityConfig;
 }>;
 
 const PositiveDecimal = /^[1-9][0-9]*$/;
@@ -57,8 +65,11 @@ export function readTrustedAgentCommandBaseConfig(env: Env) {
   if (held.length > 0)
     throw new Error(`Agent command broker must not hold ${held.join(", ")}`);
   const auditLog = absolutePath(env, "AIR_AUDIT_LOG");
+  const agent = readAgentConfig({ ...env, AIR_AUDIT_LOG: auditLog });
+  const integrity = readIntegrityConfig(env, agent.mode);
   return {
-    agent: readAgentConfig({ ...env, AIR_AUDIT_LOG: auditLog }),
+    agent,
+    ...(integrity ? { integrity } : {}),
     repositoryId: id(env, "AIR_AGENT_COMMAND_REPOSITORY_ID"),
   };
 }
@@ -73,6 +84,29 @@ export function readTrustedAgentCommandConfig(
   };
 }
 
+export function commandIntegrityGuard(
+  config: Pick<
+    TrustedAgentCommandConfig,
+    "agent" | "repositoryId" | "integrity"
+  >,
+): () => Promise<void> {
+  if (!config.integrity && config.agent.mode === DeliveryMode.Lite)
+    throw new Error("Lite command broker requires integrity configuration");
+  if (!config.integrity) return async () => {};
+  const client = new GitHubRestClient({
+    owner: config.agent.owner,
+    repo: config.agent.repo,
+    token: config.agent.token,
+  });
+  const admission = composeIntegrityAdmission(
+    config.integrity,
+    client,
+    config.repositoryId,
+    config.agent.operatorPublicKey,
+  );
+  return () => admission.verify();
+}
+
 export async function runTrustedAgentCommands(
   config: TrustedAgentCommandConfig,
   signal: AbortSignal,
@@ -82,8 +116,13 @@ export async function runTrustedAgentCommands(
     undefined,
     config.repositoryId,
   );
-  const runtime = new TrustedAgentCommandRuntime(config.issue, (invocation) =>
-    executeAgentInvocation(services, invocation),
+  const guard = commandIntegrityGuard(config);
+  const runtime = new TrustedAgentCommandRuntime(
+    config.issue,
+    async (invocation) => {
+      await guard();
+      return executeAgentInvocation(services, invocation);
+    },
   );
   const server = new TrustedAgentCommandSocketServer(
     config.directory,

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { DeliveryMode, DeliveryModes } from "../domain/delivery-mode.js";
 import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { isEntryPoint, positiveInteger } from "./config.js";
@@ -82,6 +83,8 @@ const DEFAULT_MAX_RUNNING = 2;
 const DEFAULT_INTERVAL_MS = 5_000;
 
 export function readLauncherConfig(env: Env): LauncherConfig {
+  if (DeliveryModes.parse(env.AIR_MODE) === DeliveryMode.Lite)
+    throw new Error("Lite mode requires the broker-only queue launcher");
   const held = FORBIDDEN_CREDENTIALS.filter((name) => env[name]?.trim());
   if (held.length > 0)
     throw new Error(

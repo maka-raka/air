@@ -40,6 +40,7 @@ export class TrustedCommandBrokerLifecycle {
     private readonly repositoryId: number,
     private readonly execute: Execute,
     private readonly maxActive = 32,
+    private readonly verifyIntegrity: () => Promise<void> = async () => {},
   ) {
     if (!validId(maxActive)) throw new Error("Invalid broker capacity");
     if (!validId(repositoryId)) throw new Error("Invalid repository");
@@ -48,6 +49,7 @@ export class TrustedCommandBrokerLifecycle {
   }
 
   async start(issue: number): Promise<string> {
+    await this.verifyIntegrity();
     this.reserve(issue);
     try {
       if (this.active.has(issue)) throw new Error("Broker already active");
@@ -59,6 +61,7 @@ export class TrustedCommandBrokerLifecycle {
 
   async ensure(issue: number, attempt: string): Promise<string> {
     if (!validLaunchAttempt(attempt)) throw new Error("Invalid launch attempt");
+    await this.verifyIntegrity();
     this.reserve(issue);
     try {
       const server = this.active.get(issue);

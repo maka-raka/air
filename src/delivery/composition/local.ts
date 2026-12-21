@@ -9,8 +9,8 @@ import type { DeliveryCommandExecutor } from "../application/comment-command-han
 import type { AuditPort } from "../application/audit.js";
 import { IngestHumanCommand } from "../application/ingest-human-command.js";
 import { GitHubCollaboratorAccess } from "../adapters/github/collaborator-authorization.js";
-import { DeliveryModes } from "../domain/delivery-mode.js";
-import type { DeliveryMode } from "../domain/delivery-mode.js";
+import { DeliveryMode, DeliveryModes } from "../domain/delivery-mode.js";
+
 import {
   GitHubCommandReplyAdapter,
   GitHubProcessedCommands,
@@ -56,6 +56,11 @@ import {
 } from "../application/agent-launch.js";
 import type { AgentRiskPort } from "../application/agent-launch.js";
 import { FileAgentLaunchQueue } from "../adapters/local/file-agent-launch-queue.js";
+import {
+  composeIntegrityMonitor,
+  readIntegrityConfig,
+  type IntegrityConfig,
+} from "./branch-integrity.js";
 import { DemoMode } from "./demo-mode.js";
 
 export type LocalConfig = Readonly<{
@@ -87,6 +92,7 @@ export type LocalConfig = Readonly<{
   stateAnchors: StateAnchorMode;
   /** AIR_MODE: in lite the review gate requires the operator's `air/check`. */
   mode: DeliveryMode;
+  integrity?: IntegrityConfig;
   /** Hash-chained audit log file; one writer per file. */
   auditLog: string;
   /**
@@ -145,6 +151,8 @@ export function readLocalConfig(
   if (pollIntervalMs < MIN_POLL_INTERVAL_MS)
     throw new Error(`AIR_POLL_INTERVAL_MS must be >= ${MIN_POLL_INTERVAL_MS}`);
   const demo = DemoMode.fromEnv(env);
+  const mode = DeliveryModes.parse(env.AIR_MODE);
+  const integrity = readIntegrityConfig(env, mode);
   return {
     owner,
     repo,
@@ -165,7 +173,8 @@ export function readLocalConfig(
       ? { deployPublicKey: env.AIR_DEPLOY_PUBLIC_KEY }
       : {}),
     stateAnchors: readAnchorMode(env),
-    mode: DeliveryModes.parse(env.AIR_MODE),
+    mode,
+    ...(integrity ? { integrity } : {}),
     auditLog:
       env.AIR_AUDIT_LOG ||
       join(env.AIR_STATE_DIR || ".air", "audit-poller.jsonl"),
@@ -272,12 +281,35 @@ export async function composeLocal(
     commands,
     audit,
   );
+  const integrity =
+    config.mode === DeliveryMode.Lite
+      ? composeIntegrityMonitor(
+          requireLiteIntegrity(config),
+          client,
+          identity.id,
+          approvers.map((x) => x.id),
+          signer,
+          audit,
+        )
+      : undefined;
   return new GitHubCommentPoller(
     comments,
     new GitHubCommentIngress(ingestion),
     new FilePollCursorStore(resolve(config.stateDir, "cursor.json")),
     identity,
+    undefined,
+    integrity ? () => integrity.verify() : undefined,
   );
+}
+
+function requireLiteIntegrity(config: LocalConfig): IntegrityConfig {
+  if (!config.integrity)
+    throw new Error("Lite mode requires branch integrity configuration");
+  if (config.allowOperatorApprover || config.demo)
+    throw new Error(
+      "Lite integrity requires distinct identities; demo mode is unsupported",
+    );
+  return config.integrity;
 }
 
 /** Wraps the executor so trusted ready transitions request agent runs. */

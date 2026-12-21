@@ -17,6 +17,7 @@ export type RecordScope = Readonly<{ sourceId: number; issue: number }>;
  */
 export const SignatureDomain = {
   Record: "air-record:v1",
+  BranchIntegrity: "air-branch-integrity:v1",
   StateAnchor: "air-state:v1",
   ProtectedChangeApproval: "air-approval:v1",
   PushApproval: "air-push-approval:v1",

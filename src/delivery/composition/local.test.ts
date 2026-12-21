@@ -1,7 +1,7 @@
 import { DeliveryMode } from "../domain/delivery-mode.js";
 import { StateAnchorMode } from "../domain/trust-policy.js";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { verifyAuditChain } from "../adapters/local/hash-chained-audit-log.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -31,6 +31,8 @@ const stateDir = await mkdtemp(join(tmpdir(), "air-local-"));
 after(() => rm(stateDir, { recursive: true, force: true }));
 
 /** Minimal in-memory GitHub REST API for one repository and one issue. */
+const BASELINE = "a".repeat(40);
+const NEXT = "b".repeat(40);
 const OPERATOR = { id: 9, login: "air-bot" };
 const APPROVER = { id: 7, login: "octocat" };
 const AGENT = { id: 77, login: "air-agent" };
@@ -60,6 +62,8 @@ class FakeGitHub {
   permission = "write";
   checks = "success";
   statuses: unknown[] = [];
+  branchHead = BASELINE;
+  mergeApproved = false;
 
   /** An agent-authored record comment (author 77). */
   addRecord(id: number, record: unknown) {
@@ -98,7 +102,29 @@ class FakeGitHub {
       json: async () => body,
     });
     const body = init.body ? JSON.parse(init.body) : undefined;
-    if (path === "") return respond({ id: 123, full_name: "example/air" });
+    if (path === "")
+      return respond({
+        id: 123,
+        full_name: "example/air",
+        default_branch: "main",
+      });
+    if (path === "/git/ref/heads/main")
+      return respond({
+        ref: "refs/heads/main",
+        object: { sha: this.branchHead, type: "commit" },
+      });
+    if (path === `/commits/${NEXT}/pulls`)
+      return respond(this.mergeApproved ? [{ number: 99 }] : []);
+    if (path === "/pulls/99")
+      return respond({
+        number: 99,
+        merged: true,
+        merge_commit_sha: NEXT,
+        base: { ref: "main", repo: { id: 123 } },
+        merged_by: APPROVER,
+      });
+    if (path === `/git/commits/${NEXT}`)
+      return respond({ sha: NEXT, parents: [{ sha: BASELINE }] });
     if (path === "/user") return respond(this.viewer);
     const login = /^\/users\/([^/]+)$/.exec(path)?.[1];
     if (login && users[login]) return respond(users[login]);
@@ -373,10 +399,13 @@ describe("local composition", () => {
       const github = new FakeGitHub();
       github.setState("air:build:waiting");
       github.statuses = [...statuses];
+      const dir = join(stateDir, `lite-${expected}-${statuses.length}`);
+      await mkdir(dir, { recursive: true, mode: 0o700 });
       const poller = await composeLocal(
         {
-          ...config(join(stateDir, `lite-${expected}-${statuses.length}`)),
+          ...config(dir),
           mode: DeliveryMode.Lite,
+          integrity: { file: join(dir, "integrity.json"), baseline: BASELINE },
         },
         github.request,
       );
@@ -394,6 +423,47 @@ describe("local composition", () => {
       assert.deepEqual(github.labels, [expected]);
     });
   }
+
+  it("blocks unapproved main changes even after restart and ref restoration", async () => {
+    const github = new FakeGitHub();
+    const dir = join(stateDir, "lite-integrity-restart");
+    await mkdir(dir, { mode: 0o700 });
+    const options = {
+      ...config(dir),
+      mode: DeliveryMode.Lite,
+      integrity: { file: join(dir, "integrity.json"), baseline: BASELINE },
+    };
+    const poller = await composeLocal(options, github.request);
+    await poller.pollOnce();
+    github.branchHead = NEXT;
+    github.addComment(7001, "/air initialize");
+    await assert.rejects(poller.pollOnce(), /integrity violation/);
+    assert.equal(github.posted.length, 0);
+    github.branchHead = BASELINE;
+    const restarted = await composeLocal(options, github.request);
+    await assert.rejects(restarted.pollOnce(), /latched/);
+    assert.equal(github.posted.length, 0);
+    const audit = await readFile(options.auditLog, "utf8");
+    assert.match(audit, /unapproved-history/);
+    assert.equal(verifyAuditChain(audit).ok, true);
+  });
+  it("accepts an exact approved merge and ingests after restart", async () => {
+    const github = new FakeGitHub();
+    const dir = join(stateDir, "lite-integrity-approved");
+    await mkdir(dir, { mode: 0o700 });
+    const options = {
+      ...config(dir),
+      mode: DeliveryMode.Lite,
+      integrity: { file: join(dir, "integrity.json"), baseline: BASELINE },
+    };
+    const poller = await composeLocal(options, github.request);
+    await poller.pollOnce();
+    github.branchHead = NEXT;
+    github.mergeApproved = true;
+    const restarted = await composeLocal(options, github.request);
+    github.addComment(7002, "/air initialize");
+    assert.equal((await restarted.pollOnce())[0]?.decision, "accepted");
+  });
 
   it("fails closed when the agent recorded no report", async () => {
     const github = new FakeGitHub();

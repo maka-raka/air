@@ -294,6 +294,26 @@ describe("TrustedBrokerRuntime", () => {
       }
     }));
 
+  it("denies lite publication without a healthy checkpoint before minting", async () =>
+    withFixture(async (f) => {
+      const directory = join(f.root, "integrity");
+      await mkdir(directory, { mode: 0o700 });
+      await f.approve();
+      const runtime = new TrustedBrokerRuntime(
+        {
+          ...f.options(),
+          integrity: { file: join(directory, "checkpoint"), baseline: f.base },
+        },
+        { request: f.request, git: f.run },
+      );
+      assert.deepEqual(await runtime.publish(f.input()), {
+        allowed: false,
+        reason: BrokerFailure.EvidenceUnavailable,
+      });
+      assert.equal(f.minted, 0);
+      assert.equal(f.pushes, 0);
+    }));
+
   it("denies missing approval before fetch or token mint", async () =>
     withFixture(async (f) => {
       const decision = await f.runtime().publish(f.input());

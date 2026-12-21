@@ -110,14 +110,18 @@ export type ChainCheck =
  * hash of the line before it. Lines may carry AUDIT_PREFIX. Deleting the
  * newest lines is not detectable from the log alone; keep a copy elsewhere.
  */
-export function verifyAuditChain(text: string): ChainCheck {
-  const lines = text
+function auditLines(text: string): string[] {
+  return text
     .split("\n")
     .map((line) => line.trim())
     .filter((line) => line !== "")
     .map((line) =>
       line.startsWith(AUDIT_PREFIX) ? line.slice(AUDIT_PREFIX.length) : line,
     );
+}
+
+export function verifyAuditChain(text: string): ChainCheck {
+  const lines = auditLines(text);
   let hash = GENESIS;
   for (const [index, line] of lines.entries()) {
     const number = index + 1;
@@ -127,6 +131,8 @@ export function verifyAuditChain(text: string): ChainCheck {
     } catch {
       return { ok: false, line: number, reason: "not JSON" };
     }
+    if (entry === null || typeof entry !== "object")
+      return { ok: false, line: number, reason: "not an audit entry" };
     if (entry.seq !== number)
       return { ok: false, line: number, reason: `expected seq ${number}` };
     if (entry.prev !== hash)
@@ -138,4 +144,19 @@ export function verifyAuditChain(text: string): ChainCheck {
     hash = sha256(line);
   }
   return { ok: true, entries: lines.length };
+}
+
+/** Return the verified prefix anchor; an absent prefix fails closed. */
+export function auditChainAnchor(
+  text: string,
+  count?: number,
+): Readonly<{ entries: number; tailHash: string }> {
+  const check = verifyAuditChain(text);
+  if (!check.ok) throw new Error("Invalid audit chain");
+  const entries = count ?? check.entries;
+  if (!Number.isSafeInteger(entries) || entries < 0)
+    throw new Error("Invalid checkpoint count");
+  if (entries > check.entries) throw new Error("Audit chain truncated");
+  const line = auditLines(text)[entries - 1];
+  return { entries, tailHash: line === undefined ? GENESIS : sha256(line) };
 }

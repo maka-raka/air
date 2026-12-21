@@ -17,11 +17,12 @@ import type { DeliveryResult } from "../application/execute-delivery-command.js"
 import { DeliveryPhase } from "../domain/state-machine.js";
 import { isEntryPoint, loadEnvFile, repository, required } from "./config.js";
 import type { StateAnchorMode } from "../domain/trust-policy.js";
-import { DeliveryModes } from "../domain/delivery-mode.js";
-import type { DeliveryMode } from "../domain/delivery-mode.js";
+import { DeliveryMode, DeliveryModes } from "../domain/delivery-mode.js";
+
 import {
   demoRepository,
   initProject,
+  initRepositoryNotice,
   parseLenses,
   renderInit,
   renderTemplates,
@@ -623,6 +624,8 @@ export function initArgs(args: readonly string[]): InitArgs {
 
 async function init(args: readonly string[]): Promise<void> {
   const { lenses, demo } = initArgs(args);
+  const notice = await initRepositoryNotice(process.cwd(), demo);
+  if (notice) console.warn(notice);
   const setup = demo
     ? {
         repository: demo,
@@ -762,6 +765,10 @@ async function main(): Promise<void> {
     return;
   }
   const config = readAgentConfig(process.env);
+  if (config.mode === DeliveryMode.Lite)
+    throw new Error(
+      "Lite agent commands require trusted command broker; no legacy credential mode",
+    );
   if (config.demo) console.error(config.demo.banner());
   const services = await composeAgent(config);
   const reply = await executeAgentInvocation(services, invocation);
