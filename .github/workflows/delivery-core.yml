@@ -33,9 +33,21 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Preload pinned sandbox image
         run: docker pull node:24-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54
+      - name: Start registry-only egress proxy
+        run: |
+          docker build -t air:egress-ci .
+          bash docker/egress/start.sh air-registry-ci 172.30.43.0/24 172.30.43.2 registry air:egress-ci
+          bash docker/egress/smoke.sh air-registry-ci 172.30.43.2 air:egress-ci registry
       - name: Docker sandbox integration tests
         env:
           AIR_SANDBOX_INTEGRATION: "1"
+          AIR_SANDBOX_EGRESS_NETWORK: air-registry-ci
+          AIR_SANDBOX_EGRESS_PROXY: http://172.30.43.2:3128
         run: |
           npm run build
           node --test dist/src/delivery/adapters/local/worktree-check-runner.test.js
+      - name: Remove test egress infrastructure
+        if: always()
+        run: |
+          docker rm -fv air-registry-ci-proxy || true
+          docker network rm air-registry-ci || true

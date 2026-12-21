@@ -11,6 +11,7 @@ services:
     mem_limit: 8g
     cpus: 4
     networks: [egress]
+    dns: [127.0.0.1]
     environment:
       HTTPS_PROXY: "${AIR_BROKER_EGRESS_PROXY:?set trusted egress proxy}"
       HTTP_PROXY: "${AIR_BROKER_EGRESS_PROXY:?set trusted egress proxy}"

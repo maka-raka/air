@@ -4,7 +4,7 @@ import { readBrokerQueueConfig } from "./trusted-broker-queue-cli.js";
 
 const env = {
   AIR_BROKER_EGRESS_NETWORK: "air-egress",
-  AIR_BROKER_EGRESS_PROXY: "http://proxy:3128",
+  AIR_BROKER_EGRESS_PROXY: "http://172.30.42.2:3128",
   AIR_REPOSITORY: "owner/repo",
   AIR_AGENT_LOGIN: "air-bot",
   AIR_CHECKOUT_REPOSITORY_ID: "42",

@@ -5,6 +5,11 @@ import { mkdir, mkdtemp, open, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { EgressProfile } from "./egress-connect-proxy.js";
+import {
+  readEgressSettings,
+  requireInternalNetwork,
+} from "./docker-egress-network.js";
 import type {
   CheckRun,
   CheckRunnerPort,
@@ -162,6 +167,41 @@ export async function readDependencyManifest(path: string): Promise<string> {
   }
 }
 
+/** Only ordinary registry ranges/tags in the root manifest. No alternate installers or workspace links. */
+export function validateDependencyManifest(text: string): boolean {
+  const manifest = JSON.parse(text) as {
+    dependencies?: Record<string, string>;
+    devDependencies?: Record<string, string>;
+    optionalDependencies?: Record<string, string>;
+    peerDependencies?: Record<string, string>;
+    overrides?: unknown;
+    workspaces?: unknown;
+  };
+  assert.equal(
+    manifest.overrides,
+    undefined,
+    "Dependency overrides are not supported in the sandbox",
+  );
+  assert.equal(
+    manifest.workspaces,
+    undefined,
+    "Workspaces are not supported in the sandbox",
+  );
+  const specs = [
+    manifest.dependencies,
+    manifest.devDependencies,
+    manifest.optionalDependencies,
+    manifest.peerDependencies,
+  ].flatMap((group) => Object.values(group ?? {}));
+  for (const spec of specs) {
+    assert.ok(
+      typeof spec === "string" && /^[0-9A-Za-z.*^~<>=| +_-]+$/.test(spec),
+      "Only registry dependency ranges are allowed",
+    );
+  }
+  return specs.length > 0;
+}
+
 async function prepareDependencies(
   cwd: string,
   controlDir: string,
@@ -176,14 +216,7 @@ async function prepareDependencies(
       throw error;
     },
   );
-  const manifest = JSON.parse(manifestText) as {
-    dependencies?: Record<string, string>;
-    devDependencies?: Record<string, string>;
-  };
-  const hasDependencies =
-    Object.keys(manifest.dependencies ?? {}).length > 0 ||
-    Object.keys(manifest.devDependencies ?? {}).length > 0;
-  if (!hasDependencies) return false;
+  if (!validateDependencyManifest(manifestText)) return false;
 
   const manifestsDir = join(controlDir, "manifests");
   await mkdir(manifestsDir, { mode: 0o700 });
@@ -197,6 +230,15 @@ async function prepareDependencies(
   await writeFile(join(manifestsDir, "package-lock.json"), lockfileText, {
     mode: 0o644,
   });
+  const egress = readEgressSettings(
+    process.env.AIR_SANDBOX_EGRESS_NETWORK ?? "",
+    process.env.AIR_SANDBOX_EGRESS_PROXY ?? "",
+  );
+  await requireInternalNetwork(
+    egress,
+    { PATH: process.env.PATH },
+    EgressProfile.Registry,
+  );
   await execFileAsync("docker", ["volume", "create", volumeName], {
     timeout: 15000,
     env: { PATH: process.env.PATH },
@@ -210,6 +252,18 @@ async function prepareDependencies(
       preparationName,
       "--pull",
       "never",
+      "--network",
+      egress.egressNetwork,
+      "--dns",
+      "127.0.0.1",
+      "--env",
+      "HTTPS_PROXY=" + egress.egressProxy,
+      "--env",
+      "HTTP_PROXY=" + egress.egressProxy,
+      "--env",
+      "npm_config_https_proxy=" + egress.egressProxy,
+      "--env",
+      "npm_config_proxy=" + egress.egressProxy,
       "--read-only",
       "--cap-drop",
       "ALL",

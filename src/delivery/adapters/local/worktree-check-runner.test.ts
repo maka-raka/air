@@ -22,6 +22,7 @@ import {
   spawnShell,
   spawnSandboxShell,
   validateDependencyLockfile,
+  validateDependencyManifest,
   WorktreeCheckRunner,
 } from "./worktree-check-runner.js";
 import type { ShellRunner } from "./worktree-check-runner.js";
@@ -49,6 +50,43 @@ describe("dependency input isolation", () => {
     const oversized = join(dir, "manifest-oversized");
     await writeFile(oversized, Buffer.alloc(16 * 1024 * 1024 + 1));
     await assert.rejects(readDependencyManifest(oversized), /size limit/);
+  });
+});
+
+describe("dependency manifest policy", () => {
+  it("recognizes optional and peer dependencies and rejects alternative sources", () => {
+    assert.equal(
+      validateDependencyManifest(
+        JSON.stringify({ optionalDependencies: { pkg: "^1.2.3" } }),
+      ),
+      true,
+    );
+    assert.equal(validateDependencyManifest("{}"), false);
+    for (const source of [
+      "git+https://host/pkg",
+      "user/repo",
+      "file:../pkg",
+      "https://registry.npmjs.org/pkg.tgz",
+      "npm:other@1.0.0",
+    ])
+      assert.throws(
+        () =>
+          validateDependencyManifest(
+            JSON.stringify({ dependencies: { pkg: source } }),
+          ),
+        /registry dependency/,
+      );
+    assert.throws(
+      () =>
+        validateDependencyManifest(
+          JSON.stringify({ overrides: { pkg: "1.0.0" } }),
+        ),
+      /overrides/,
+    );
+    assert.throws(
+      () => validateDependencyManifest(JSON.stringify({ workspaces: ["*"] })),
+      /Workspaces/,
+    );
   });
 });
 
@@ -460,6 +498,22 @@ describe(
         },
       );
       assert.deepEqual(result, { exitCode: 0 });
+    });
+
+    it("kills detached child processes and verifies container cleanup", async () => {
+      const worktree = await mkdtemp(join(dir, "sandbox-detached-"));
+      const logPath = join(dir, "sandbox-detached.log");
+      const command = `node -e 'const child=require("node:child_process").spawn(process.execPath,["-e","setTimeout(()=>console.log(\"escaped\"),4000)"],{detached:true,stdio:"inherit"}); child.unref(); console.log("child-started"); setTimeout(()=>{},30000);'`;
+      const result = await spawnSandboxShell(command, {
+        cwd: worktree,
+        env: {},
+        timeoutMs: 2000,
+        logPath,
+      });
+      assert.deepEqual(result, { exitCode: null });
+      assert.match(await readFile(logPath, "utf8"), /child-started/);
+      await new Promise((resolve) => setTimeout(resolve, 2500));
+      assert.doesNotMatch(await readFile(logPath, "utf8"), /escaped/);
     });
 
     it("terminates long-running checks at the timeout", async () => {

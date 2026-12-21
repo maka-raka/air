@@ -4,6 +4,7 @@ import {
   DockerBrokerAgentRuntime,
   type BrokerAgentDockerOptions,
 } from "../adapters/local/docker-broker-agent-runtime.js";
+import { readEgressSettings } from "../adapters/local/docker-egress-network.js";
 import { isEntryPoint, required, type Env } from "./config.js";
 import {
   readTrustedCheckoutCredentialConfig,
@@ -12,29 +13,12 @@ import {
 
 const PositiveDecimal = /^[1-9][0-9]*$/;
 const RepositoryName = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-const NetworkName = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
-const ProxyProtocol = "http:";
-const ProxyRoot = "/";
 const AgentLogin = /^[A-Za-z0-9-]+$/;
 
 export function absolutePath(value: string): string {
   if (!isAbsolute(value) || resolve(value) !== value)
     throw new Error("Expected an absolute normalized path");
   return value;
-}
-
-function egressConfig(env: Env) {
-  const egressNetwork = required(env, "AIR_BROKER_EGRESS_NETWORK");
-  if (!NetworkName.test(egressNetwork))
-    throw new Error("Invalid egress network");
-  const proxy = new URL(required(env, "AIR_BROKER_EGRESS_PROXY"));
-  if (proxy.protocol !== ProxyProtocol || !proxy.port)
-    throw new Error("Expected explicit HTTP proxy port");
-  if (proxy.username || proxy.password)
-    throw new Error("Proxy credentials are not supported");
-  if (proxy.search || proxy.hash) throw new Error("Invalid proxy URL");
-  if (proxy.pathname !== ProxyRoot) throw new Error("Invalid proxy path");
-  return { egressNetwork, egressProxy: proxy.origin };
 }
 
 /** Only trusted host configuration. No implicit env files or caller token. */
@@ -51,7 +35,10 @@ export function readBrokerAgentBaseConfig(env: Env) {
   if (!anthropicApiKey.trim() && !claudeOAuthToken.trim())
     throw new Error("Missing Claude credential");
   const docker: Omit<BrokerAgentDockerOptions, "commandSocket"> = {
-    ...egressConfig(env),
+    ...readEgressSettings(
+      required(env, "AIR_BROKER_EGRESS_NETWORK"),
+      required(env, "AIR_BROKER_EGRESS_PROXY"),
+    ),
     composeFile: resolve("compose.broker-only.yaml"),
     dockerSocket: absolutePath(
       env.AIR_BROKER_DOCKER_SOCKET ?? "/var/run/docker.sock",

@@ -148,3 +148,12 @@ For each of 4, 6 and 7 (B–F): **ok** or **differs**, and for each difference:
 - for agent runs, the container log (`docker logs air-agent-…`) and, if useful, the `claude-issue-….jsonl` transcript. Transcripts hold the repository's code and the agent's reasoning; check them before sharing.
 
 Never send `.env.air*` files, tokens or signing keys.
+
+
+### Lite-mode dependency preparation (security hardening)
+
+If the project has npm dependencies, the operator's `air-check` now requires
+the dedicated registry-only egress network and proxy. Configure
+`AIR_SANDBOX_EGRESS_NETWORK` and `AIR_SANDBOX_EGRESS_PROXY` as described in the
+[operator acceptance guide](security-hardening-sprint.md). Do not reuse the
+agent's egress network or change the check to host execution.

@@ -5,27 +5,65 @@ It adds separate defense-in-depth controls; none replaces GitHub authorization.
 
 | Issue | Implemented | Remaining acceptance |
 |---|---|---|
-| #110 | Regular, bounded dependency files; exact validated bytes staged; read-only preparation root; non-root checks; network-none negative test | Real Docker CI; verify detached-process cleanup and dependency network restrictions on trusted host |
-| #112 | Broker-only launcher requires explicitly configured internal IPv4 Docker network and proxy; validates network before obtaining/using checkout credential | Independently provision proxy with hostname allowlist and deny private/loopback/link-local/metadata addresses, DNS bypass and redirects; enforce host firewall; test IPv4/IPv6, DNS, proxy bypass and proxy failure |
+| #110 | Regular bounded files; registry-only dependency inputs; read-only preparation; no-network checks; detached child cleanup; isolated registry proxy | Run Docker CI; repeat isolation tests on actual operator host |
+| #112 | Separate CONNECT-only allowlist proxies, isolated bridges without bridge-host IP, static proxy IP and profile preflight; private/reserved IP rejection; adversarial probes | Validate actual host Docker/firewall and credentialed model/checkout flows; independent network perimeter and allowed-service data policy |
 | #113 | High/critical npm audit gate; tested-main release provenance; tag object recheck; package archive validation; signed audit prefix checkpoint | Protect main and release tags from unauthorized creation/update/deletion; store checkpoints externally, rotate independent key; run real release |
 | #91 | Doctor reports personal/organization ownership from GitHub metadata, warns for personal repositories, unknown if not available; no default cutover | Install scoped checkout/PR/push Apps, verify repository ID, permissions and token expiry against disposable target; personal-repo legacy PAT limitations must not be treated as strong isolation |
 | #92 | Additional sandbox and audit controls | Live lite run including failed checks, restart/recovery, watchdog/credential expiry and independent audit verification |
 
-## Broker network upgrade
+## Isolated egress infrastructure
 
-The standalone broker-only path now requires both environment variables
-`AIR_BROKER_EGRESS_NETWORK` (name of a trusted external Docker **internal** bridge,
-IPv6 disabled) and `AIR_BROKER_EGRESS_PROXY` (explicit HTTP proxy URL with port,
-no credentials). Both the manual and queue launch paths use the same preflight.
-Provision the proxy outside the agent with only the necessary uplink access.
-Do not attach an untrusted container to a second network. Do not reuse the
-legacy Compose files.
+Requires a trusted Linux Docker Engine supporting the internal bridge
+`isolated` gateway mode (Docker Engine 28+). AIR fails closed if this
+topology is absent, the proxy is not attached/running, or the profile is wrong.
+The broker-only and dependency-preparation paths must use distinct networks
+and proxy profiles. The standalone operator setup is explicit; it does not
+modify the legacy stack or the host firewall.
 
-An internal bridge and proxy variables are not an end-to-end egress firewall:
-an agent can ignore environment variables, attempt DNS or access bridge-host
-services. Do not enable the broker-only production path without the independent
-host and proxy restrictions and adversarial checks above. Dependency preparation
-still uses Docker bridge networking and requires separate egress enforcement.
+Build the trusted image from reviewed AIR code, then choose unused private
+subnets (example only; check for conflicts with host networks):
+
+```sh
+docker build -t air:local .
+bash docker/egress/start.sh air-agent-egress 172.30.42.0/24 172.30.42.2 agent air:local
+bash docker/egress/start.sh air-registry-egress 172.30.43.0/24 172.30.43.2 registry air:local
+
+export AIR_BROKER_EGRESS_NETWORK=air-agent-egress
+export AIR_BROKER_EGRESS_PROXY=http://172.30.42.2:3128
+export AIR_SANDBOX_EGRESS_NETWORK=air-registry-egress
+export AIR_SANDBOX_EGRESS_PROXY=http://172.30.43.2:3128
+
+bash docker/egress/smoke.sh air-agent-egress 172.30.42.2 air:local agent
+bash docker/egress/smoke.sh air-registry-egress 172.30.43.2 air:local registry
+```
+
+The proxy accepts only HTTPS CONNECT on port 443 to exact profile hostnames.
+It resolves IPv4 itself, denies private/reserved responses (including mixed
+DNS answers), and connects to the already checked IP without re-resolution.
+The registry profile allows only `registry.npmjs.org`; the agent profile adds
+the GitHub checkout hosts and `api.anthropic.com`. Direct HTTP, other ports,
+and non-allowlisted destinations fail closed. Agent and preparation containers
+receive a static proxy IP and no external DNS server; the checks themselves
+still run with no network. Dependency preparation has no ambient credentials
+or npm lifecycle scripts and rejects alternate root dependency sources, npm
+overrides, and workspaces (these are not yet supported by the sandbox).
+
+The Docker smoke probe checks missing default route, direct TCP failure, DNS
+denial, forbidden CONNECT and allowed registry CONNECT. This is not a general
+host firewall or content-inspecting TLS gateway. CONNECT tunnels may carry
+arbitrary traffic to approved IPs; shared hosting, trusted service misuse,
+allowed-service exfiltration and cross-agent communication on a shared
+network remain separate concerns. Restrict Docker administration, independently
+enforce operator-host/metadata access and review actual DNS/firewall behavior
+before production. A compromised Docker host is outside this trust boundary.
+Use separate per-tenant networks if agents cannot trust each other.
+
+Removal, once no agents/checks are running:
+
+```sh
+docker rm -fv air-agent-egress-proxy air-registry-egress-proxy
+docker network rm air-agent-egress air-registry-egress
+```
 
 ## Signed audit checkpoints
 

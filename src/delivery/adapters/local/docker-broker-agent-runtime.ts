@@ -5,6 +5,8 @@ import type { AgentLaunch } from "../../application/agent-launch.js";
 import type { ExitedRun } from "../../application/recover-dead-runs.js";
 import { DeliveryPhase } from "../../domain/state-machine.js";
 import { BrokerKind, type BrokerIdentity } from "./broker-identity-protocol.js";
+import { EgressProfile } from "./egress-connect-proxy.js";
+import { requireInternalNetwork } from "./docker-egress-network.js";
 import { BrokerSocketIdentityClient } from "./broker-socket-identity-client.js";
 import {
   AgentContainerLabel,
@@ -43,43 +45,15 @@ type SocketVerifier = (path: string, expected: BrokerIdentity) => Promise<void>;
 type NetworkVerifier = (options: BrokerAgentDockerOptions) => Promise<void>;
 
 const run = promisify(execFile);
-const BridgeDriver = "bridge";
-
-export function validateInternalNetwork(text: string, name: string): void {
-  const networks = JSON.parse(text) as {
-    Name?: string;
-    Driver?: string;
-    Internal?: boolean;
-    EnableIPv6?: boolean;
-  }[];
-  const network = networks[0];
-  if (networks.length !== 1 || network?.Name !== name)
-    throw new Error("Broker egress network mismatch");
-  if (network.Driver !== BridgeDriver || network.Internal !== true)
-    throw new Error("Broker egress network must be an internal bridge");
-  if (network.EnableIPv6 !== false)
-    throw new Error("Broker egress network must disable IPv6");
-}
-
-async function requireInternalNetwork(
+async function requireBrokerNetwork(
   options: BrokerAgentDockerOptions,
 ): Promise<void> {
-  const result = await run(
-    "docker",
-    [
-      "--host",
-      `unix://${options.dockerSocket}`,
-      "network",
-      "inspect",
-      options.egressNetwork,
-    ],
-    {
-      env: { PATH: options.path, HOME: options.home },
-      timeout: 15000,
-      maxBuffer: 1024 * 1024,
-    },
+  await requireInternalNetwork(
+    options,
+    { PATH: options.path, HOME: options.home },
+    EgressProfile.Agent,
+    ["--host", `unix://${options.dockerSocket}`],
   );
-  validateInternalNetwork(result.stdout, options.egressNetwork);
 }
 
 const PrivateSocket = 0o600;
@@ -115,7 +89,7 @@ export class DockerBrokerAgentRuntime {
     private readonly runner: Runner = runDocker,
     private readonly verifySocket: SocketVerifier = requireSocket,
     private readonly now: () => number = Date.now,
-    private readonly verifyNetwork: NetworkVerifier = requireInternalNetwork,
+    private readonly verifyNetwork: NetworkVerifier = requireBrokerNetwork,
   ) {}
 
   async verifyTransport(issue: number): Promise<void> {

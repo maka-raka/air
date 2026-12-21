@@ -4,7 +4,7 @@ set -euo pipefail
 
 root="$(mktemp -d)"
 cleanup() {
-  docker rm -f air-broker-ci air-command-ci >/dev/null 2>&1 || true
+  docker rm -fv air-broker-ci air-command-ci air-broker-egress-ci-proxy >/dev/null 2>&1 || true
   docker network rm air-broker-egress-ci >/dev/null 2>&1 || true
   sudo rm -rf "$root"
 }
@@ -104,9 +104,10 @@ export AIR_AGENT_CHECKOUT_EXPIRES_AT="$(($(date +%s) + 1800))"
 export ANTHROPIC_API_KEY=fixture
 export AIR_CHECKOUT_APP_PRIVATE_KEY_PEM=trusted-key AIR_AGENT_TOKEN=host-write
 export AIR_AGENT_SIGNING_KEY=host-key GH_TOKEN=host-gh
-docker network create --internal air-broker-egress-ci >/dev/null
+bash docker/egress/start.sh air-broker-egress-ci 172.30.42.0/24 172.30.42.2 agent air:ci >/dev/null
+bash docker/egress/smoke.sh air-broker-egress-ci 172.30.42.2 air:ci agent
 export AIR_BROKER_EGRESS_NETWORK=air-broker-egress-ci
-export AIR_BROKER_EGRESS_PROXY=http://proxy:3128
+export AIR_BROKER_EGRESS_PROXY=http://172.30.42.2:3128
 broker_compose=(docker compose --env-file /dev/null -f compose.broker-only.yaml)
 "${broker_compose[@]}" run --rm --no-deps --entrypoint node broker-agent -e '
   const assert = require("node:assert/strict");
