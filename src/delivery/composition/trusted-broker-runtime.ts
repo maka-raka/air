@@ -1,3 +1,8 @@
+import {
+  composeIntegrityAdmission,
+  type IntegrityConfig,
+} from "./branch-integrity.js";
+import { BrokerFailure } from "../adapters/local/trusted-push-broker.js";
 import { GitHubAppInstallationTokenIssuer } from "../adapters/github/github-app-installation-token-issuer.js";
 import { GitHubAppQuarantinedPublisher } from "../adapters/github/github-app-quarantined-publisher.js";
 import { GitHubFreshSeedSessionFactory } from "../adapters/github/github-fresh-seed-session-factory.js";
@@ -23,6 +28,7 @@ export type TrustedBrokerRuntimeOptions = Readonly<{
   owner: string;
   repo: string;
   repositoryId: number;
+  integrity?: IntegrityConfig;
   readToken: string;
   quarantineRoot: string;
   approvalDirectory: string;
@@ -51,6 +57,7 @@ type TrustedBrokerTransport = Readonly<{
  */
 export class TrustedBrokerRuntime {
   private readonly broker: TrustedPushBroker;
+  private readonly verifyIntegrity: () => Promise<void>;
 
   constructor(
     options: TrustedBrokerRuntimeOptions,
@@ -69,6 +76,17 @@ export class TrustedBrokerRuntime {
       token: options.readToken,
       request,
     });
+    const admission = options.integrity
+      ? composeIntegrityAdmission(
+          options.integrity,
+          client,
+          repository.repositoryId,
+          options.operatorPublicKey,
+        )
+      : undefined;
+    this.verifyIntegrity = admission
+      ? () => admission.verify()
+      : async () => {};
     const approvals = new SignedPushApprovalStore({
       directory: options.approvalDirectory,
       repositoryId: repository.repositoryId,
@@ -109,16 +127,34 @@ export class TrustedBrokerRuntime {
       evidence,
       sessions,
       new TrustedPushValidationPipeline(),
-      publisher,
+      {
+        publish: async (path, proposal) => {
+          await this.verifyIntegrity();
+          return publisher.publish(path, proposal);
+        },
+      },
     );
   }
 
-  evaluate(input: TrustedBrokerInput): Promise<BrokerDecision> {
+  async evaluate(input: TrustedBrokerInput): Promise<BrokerDecision> {
+    if (!(await this.integrityAllowed()))
+      return { allowed: false, reason: BrokerFailure.EvidenceUnavailable };
     return this.broker.evaluate(this.request(input));
   }
 
-  publish(input: TrustedBrokerInput): Promise<BrokerDecision> {
+  async publish(input: TrustedBrokerInput): Promise<BrokerDecision> {
+    if (!(await this.integrityAllowed()))
+      return { allowed: false, reason: BrokerFailure.EvidenceUnavailable };
     return this.broker.publish(this.request(input));
+  }
+
+  private async integrityAllowed(): Promise<boolean> {
+    try {
+      await this.verifyIntegrity();
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   private request(input: TrustedBrokerInput) {

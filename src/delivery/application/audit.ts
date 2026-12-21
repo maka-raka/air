@@ -7,6 +7,7 @@
 export const AuditKind = {
   /** A Human `/air` command was admitted or refused. */
   Command: "command",
+  BranchIntegrity: "branch-integrity",
   /** A delivery command was applied or rejected. */
   Transition: "transition",
   /** A stored delivery record did not count as evidence. */

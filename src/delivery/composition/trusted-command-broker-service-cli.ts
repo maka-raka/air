@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 import { composeAgent, executeAgentInvocation } from "./agent-cli.js";
 import { isEntryPoint, positiveInteger, required, type Env } from "./config.js";
-import { readTrustedAgentCommandBaseConfig } from "./trusted-agent-command-cli.js";
+import {
+  commandIntegrityGuard,
+  readTrustedAgentCommandBaseConfig,
+} from "./trusted-agent-command-cli.js";
 import { requireSeparateControlRoot } from "../adapters/local/command-broker-control.js";
 import { TrustedCommandBrokerLifecycle } from "./trusted-command-broker-lifecycle.js";
 import { TrustedCommandBrokerControlServer } from "./trusted-command-broker-control-server.js";
@@ -36,11 +39,16 @@ export async function runCommandBrokerService(
     undefined,
     config.repositoryId,
   );
+  const guard = commandIntegrityGuard(config);
   const manager = new TrustedCommandBrokerLifecycle(
     config.commandRoot,
     config.repositoryId,
-    (invocation) => executeAgentInvocation(services, invocation),
+    async (invocation) => {
+      await guard();
+      return executeAgentInvocation(services, invocation);
+    },
     config.maxActive,
+    guard,
   );
   const control = new TrustedCommandBrokerControlServer(
     config.controlDir,

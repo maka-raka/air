@@ -4,6 +4,8 @@ A checklist for the first end-to-end run of AIR on a real repository, with real 
 
 Plan for two to three hours and a few dollars of model usage. Write down what you see at each step, especially where it differs from **Expect**. Section 9 lists what to send back.
 
+> **Lite security pilot:** The legacy agent/launcher and demo path below are not supported in lite mode. Use the broker-only disposable-target acceptance checklist in [Security hardening sprint](security-hardening-sprint.md#lite-integrity-watchdog-and-first-live-test) instead. Do not use production credentials.
+
 ## 0. What you need
 
 - [ ] **A throwaway repository** with a small Node project:

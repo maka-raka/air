@@ -48,9 +48,11 @@ export class GitHubCommentPoller {
     private readonly cursors: PollCursorStore,
     private readonly repository: RepositoryIdentity,
     private readonly now: () => Date = () => new Date(),
+    private readonly verifyIntegrity: () => Promise<void> = async () => {},
   ) {}
 
   async pollOnce(): Promise<readonly PollOutcome[]> {
+    await this.verifyIntegrity();
     const stored = await this.cursors.load();
     // First run starts now: history is never replayed as commands.
     if (!stored) {
@@ -67,6 +69,7 @@ export class GitHubCommentPoller {
     const outcomes: PollOutcome[] = [];
     let cursor = stored;
     for (const comment of comments) {
+      await this.verifyIntegrity();
       const decision = await this.ingestion.execute(this.envelope(comment));
       outcomes.push({ commentId: comment.id, issue: comment.issue, decision });
       cursor = {

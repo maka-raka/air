@@ -48,6 +48,19 @@ async function withDirectories(
 }
 
 describe("readTrustedBrokerConfig", () => {
+  it("requires branch integrity configuration in lite", () => {
+    const env = { ...environment(tmpdir()), AIR_MODE: "lite" };
+    assert.throws(() => readTrustedBrokerConfig(env), /AIR_LITE_TRUSTED_HEAD/);
+    const config = readTrustedBrokerConfig({
+      ...env,
+      AIR_LITE_TRUSTED_HEAD: "a".repeat(40),
+      AIR_LITE_INTEGRITY_FILE: "/trusted/checkpoint",
+    });
+    assert.deepEqual(config.runtime.integrity, {
+      baseline: "a".repeat(40),
+      file: "/trusted/checkpoint",
+    });
+  });
   it("binds both the runtime and listener to the same explicit repository", () => {
     const env = environment(tmpdir());
     const config = readTrustedBrokerConfig(env);

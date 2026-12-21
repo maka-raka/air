@@ -521,3 +521,11 @@ The host workflow in [Local runtime](local-runtime.md) still works and suits dev
 - The agent runs interactively in tmux: an automatically launched agent waits at Claude Code's first permission prompt until someone attaches. A headless mode with an allow-list is not built yet.
 - Network egress is not restricted. Restrict it in your Docker network or firewall to `github.com`, `api.github.com`, `registry.npmjs.org` and `api.anthropic.com` if you can.
 - Never mount `/var/run/docker.sock` into either container.
+
+### Lite mode security pilot
+
+Set the required integrity configuration on the trusted poller, command broker,
+push broker and check runner only. Use a common operator-owned checkpoint
+directory and do not expose it to the agent container. See the
+[security pilot acceptance checklist](security-hardening-sprint.md#lite-integrity-watchdog-and-first-live-test).
+The legacy Docker launcher is not a supported lite runtime.

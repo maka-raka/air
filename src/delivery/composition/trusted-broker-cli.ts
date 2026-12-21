@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 import { lstat, realpath } from "node:fs/promises";
 import { isAbsolute, resolve, sep } from "node:path";
+import { readIntegrityConfig } from "./branch-integrity.js";
+import { DeliveryModes } from "../domain/delivery-mode.js";
 import { isEntryPoint, repository, required, type Env } from "./config.js";
 import {
   TrustedBrokerRuntime,
@@ -53,10 +55,12 @@ export function readTrustedBrokerConfig(env: Env): TrustedBrokerConfig {
   if (held.length > 0)
     throw new Error(`Broker must not hold ${held.join(", ")}`);
   const repositoryId = id(env, "AIR_PUSH_REPOSITORY_ID");
+  const integrity = readIntegrityConfig(env, DeliveryModes.parse(env.AIR_MODE));
   return {
     runtime: {
       ...repository(env),
       repositoryId,
+      ...(integrity ? { integrity } : {}),
       readToken: required(env, "AIR_PUSH_READ_TOKEN"),
       quarantineRoot: directory(env, "AIR_PUSH_QUARANTINE_DIR"),
       approvalDirectory: directory(env, "AIR_PUSH_APPROVAL_DIR"),

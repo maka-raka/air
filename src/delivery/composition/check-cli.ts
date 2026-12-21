@@ -1,4 +1,10 @@
 #!/usr/bin/env node
+import {
+  composeIntegrityAdmission,
+  readIntegrityConfig,
+  type IntegrityConfig,
+} from "./branch-integrity.js";
+import { DeliveryModes } from "../domain/delivery-mode.js";
 import { join } from "node:path";
 import { RunProjectCheck } from "../application/project-check.js";
 import type {
@@ -68,14 +74,23 @@ export type CheckConfig = Readonly<{
   remote: string;
   logDir: string;
   auditLog: string;
+  integrity?: IntegrityConfig;
+  operatorPublicKey?: string;
 }>;
 
 const THIRTY_MINUTES = 30 * 60 * 1000;
 
 export function readCheckConfig(env: Env): CheckConfig {
   const stateDir = env.AIR_STATE_DIR || ".air";
+  const integrity = readIntegrityConfig(env, DeliveryModes.parse(env.AIR_MODE));
   return {
     ...repository(env),
+    ...(integrity
+      ? {
+          integrity,
+          operatorPublicKey: required(env, "AIR_OPERATOR_PUBLIC_KEY"),
+        }
+      : {}),
     token: required(env, "AIR_GITHUB_TOKEN"),
     accounts: readServiceLogins(env),
     recordPublicKey: required(env, "AIR_AGENT_PUBLIC_KEY"),
@@ -117,6 +132,15 @@ export async function composeCheck(
     trust,
     audit,
   );
+  const admission = config.integrity
+    ? composeIntegrityAdmission(
+        config.integrity,
+        client,
+        identity.id,
+        config.operatorPublicKey ?? "",
+      )
+    : undefined;
+  const statuses = new GitHubCommitStatusHttpAdapter(client);
   return new RunProjectCheck(
     records,
     new GitHubPullRequestHeadHttpAdapter(client),
@@ -128,7 +152,12 @@ export async function composeCheck(
         timeoutMs: config.timeoutMs,
         logDir: config.logDir,
       }),
-    new GitHubCommitStatusHttpAdapter(client),
+    {
+      set: async (sha, state, description) => {
+        await admission?.verify();
+        await statuses.set(sha, state, description);
+      },
+    },
     audit,
     { now: () => new Date(), runTtlMs: config.runTtlMs },
   );
