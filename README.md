@@ -12,7 +12,7 @@ A GitHub issue moves through requirements → design → build → review → ac
 - **Docker runtime**: poller and agent runs in separate containers, with optional automatic launch after approved transitions (`air-launcher`).
 - **Console** (`air-ui`): a read-only local board of deliveries, agent runs and the audit log.
 
-Not done yet: GitHub App tokens instead of personal access tokens, and unattended (headless) agent runs. See the ADR statuses and [open questions](docs/architecture/open-questions.md).
+The runtime also includes broker-only lite-mode security controls. Scoped App credentials, actual host isolation and the first live pilot remain operator acceptance work; see the [security hardening sprint](docs/engineering/security-hardening-sprint.md). Legacy agent/launcher and demo paths are not supported in lite mode. See the ADR statuses and [open questions](docs/architecture/open-questions.md).
 
 ## Architecture
 
@@ -20,6 +20,12 @@ Not done yet: GitHub App tokens instead of personal access tokens, and unattende
 - [LikeC4 model](docs/architecture/likec4/)
 - [Architecture decisions](docs/architecture/adr/)
 - [Open questions](docs/architecture/open-questions.md)
+
+## Development handoff
+
+New development sessions (including local Codex) start with [AGENTS.md](AGENTS.md),
+[GOALS](GOALS.md), [current handoff](HANDOFF.md) and [roadmap](ROADMAP.md).
+For the local Codex setup, see [.codex/README.md](.codex/README.md).
 
 ## Using AIR
 
