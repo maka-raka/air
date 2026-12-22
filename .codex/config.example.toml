@@ -1,0 +1,4 @@
+# Optional local development example. This file is not automatically loaded.
+# Review local/admin policy before applying. Never use unrestricted access.
+sandbox_mode = "workspace-write"
+approval_policy = "on-request"
