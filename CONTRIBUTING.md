@@ -18,7 +18,7 @@ A secret appearing in a PR is a security incident even if the PR is closed or th
 
 ## License and provenance
 
-**No open-source license has been granted yet.** Contributions should not introduce code or text with uncertain ownership or incompatible third-party licenses. Maintainers must complete the rights review and select a license before public release.
+AIR has an [Apache-2.0 license](LICENSE). Contributions must not introduce code or text with uncertain ownership or incompatible third-party licenses. The [public release checklist](docs/public-release-checklist.md) still requires owner sign-off on outstanding rights and security items.
 
 ## Design principles
 
