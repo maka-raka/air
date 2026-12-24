@@ -65,6 +65,37 @@ docker rm -fv air-agent-egress-proxy air-registry-egress-proxy
 docker network rm air-agent-egress air-registry-egress
 ```
 
+### Docker-first host acceptance (first stage)
+
+Docker Desktop on macOS is a candidate runtime, not yet an accepted host.
+The Docker engine must provide the same isolation as the Linux test host.
+First, run the following credential-free probe from a **reviewed AIR checkout**
+against the Docker context you intend to use. Do not run it in a repository
+controlled by an untrusted agent. Build the reviewed image first (or supply a
+verified local immutable image); select unused private subnets.
+
+```sh
+docker build -t air:local .
+bash docker/egress/host-acceptance.sh air:local \
+  172.30.52.0/24 172.30.52.2 172.30.53.0/24 172.30.53.2
+```
+
+The script records client platform and engine/Compose versions, creates two
+disposable networks with unique names, exercises both proxy profiles including
+direct cross-profile connection denial, and removes only its own resources.
+No GitHub or model credentials are required. The test uses public registry DNS
+and HTTPS for its allowed-connect control; network or DNS failures are failures,
+not passes. Use explicit, non-overlapping, unused subnets. On a hard kill or
+daemon outage, inspect the uniquely named resources before manually removing
+only the failed test's resources.
+
+A PASS is **only an egress probe result**. It does not establish macOS host
+service isolation, live broker socket/UID compatibility, actual sandbox
+isolation or credentialed delivery. Those checks, including the rest of this
+runbook, remain mandatory. Record sanitized host results in #195 and #112;
+do not use real credentials before the remaining checks pass. A failed or
+unsupported host must not fall back to legacy mode or relaxed network rules.
+
 ## Signed audit checkpoints
 
 On the trusted operator host, after the build, use a dedicated Ed25519 key

@@ -42,6 +42,14 @@ jobs:
       - name: Build agent image
         run: docker build --pull -t air-agent:ci docker/agent
 
+      - name: Host acceptance shell contract tests
+        run: bash docker/egress/host-acceptance.test.sh
+
+      - name: Credential-free Docker host egress acceptance
+        run: |
+          bash docker/egress/host-acceptance.sh air:ci \
+            172.30.52.0/24 172.30.52.2 172.30.53.0/24 172.30.53.2
+
       - name: Trusted broker socket is isolated from the agent
         run: bash docker/broker/smoke.sh
 
