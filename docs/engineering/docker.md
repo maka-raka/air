@@ -84,9 +84,35 @@ operator host (not in the agent), using an up-to-date GitHub CLI and read-only
 release/registry access. A nonzero exit means the release must not be used.
 Successful provenance does not replace host isolation or security acceptance.
 
-This provides distribution artifacts, not a supported project-local
-runtime. #203 tracks consuming this manifest through a managed Compose
-configuration and CLI; #195 tracks actual Docker Desktop host acceptance.
+### Prepare a project-local runtime lock
+
+From the root of the target Git checkout with a credential-free GitHub origin,
+keep `.air/` out of version control and run:
+
+```sh
+npx --no air setup air-images.json "$COMMIT"
+```
+
+Setup repeats release verification before writing `.air/runtime.json`. The
+versioned, non-secret lock records the installed release's source SHA and image
+digests, the target origin slug (a local hint, not a verified repository ID),
+and a deterministic Compose project name derived from the canonical checkout
+path and origin. Separate checkouts receive separate names. No credential
+files, Docker services, or user Compose files are created or changed.
+
+Repeated setup verifies provenance again and accepts only an identical existing
+lock. Different content, an origin change during setup, an unsafe state
+directory, or a symlinked lock is rejected; the existing lock is not replaced.
+There is no force/upgrade switch yet. Review changes and retain the old lock
+until an explicit upgrade/rollback flow exists. Only use this on a trusted
+operator checkout; local file permissions do not defend against a malicious
+process running as the same host user.
+
+The lock is a **candidate configuration, not admission evidence**. Future
+startup must reverify release provenance, repository identity and configuration,
+host isolation, and health before starting any runtime. #203 tracks managed
+Compose, start/stop/status and upgrades; #195 tracks actual Docker Desktop host
+acceptance. The legacy Compose path is not a fallback for broker-only lite.
 
 ## 1. Environment files
 
