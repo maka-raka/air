@@ -182,6 +182,31 @@ host acceptance, signed integrity verification, service readiness and
 quiescent shutdown still belong to the actual runtime. The bare
 `air up` command is deliberately refused; the pilot requires explicit admission.
 
+### Diagnose managed runtime readiness
+
+From a trusted reviewed installed CLI, the separate managed doctor mode reports
+stable pass/fail/skipped results with remediation:
+
+```sh
+air doctor --runtime air-images.json "$COMMIT" /absolute/private/air-roles
+```
+
+It checks the same operator home and PATH constraints as pilot startup, verifies
+release provenance and the project lock, reads the five role files separately,
+checks trusted external paths, then inspects the local pinned images, egress
+configuration and scoped container inventory. Invalid prerequisites skip
+dependent checks; independent state, image and inventory probes report their
+own results. Any failure or skipped check exits nonzero. Output is fixed
+diagnostic text, not raw errors, credentials or environment dumps.
+
+This mode does not load the legacy combined environment files, write runtime
+configuration, acquire ownership, start, pull, remove or stop containers, or
+issue live role tokens. The attestation check uses the normal trusted release
+verification and may contact the registry. Passing the doctor does not establish
+live repository identity, role permissions, signed integrity, ownership,
+Docker Desktop host acceptance, or ongoing service health. Start still performs
+its own full admission. Existing `air doctor --strict` remains unchanged.
+
 ### Managed private pilot (foreground)
 
 The application supervisor defines the startup order: push broker, command
