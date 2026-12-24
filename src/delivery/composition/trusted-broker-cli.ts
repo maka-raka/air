@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { RuntimeWorkerChannel } from "./runtime-worker-channel.js";
+import { RuntimeRole } from "../application/supervise-runtime.js";
 import { lstat, realpath } from "node:fs/promises";
 import { isAbsolute, resolve, sep } from "node:path";
 import { readIntegrityConfig } from "./branch-integrity.js";
@@ -109,6 +111,7 @@ export async function verifyTrustedBrokerDirectories(
 export async function runTrustedBroker(
   config: TrustedBrokerConfig,
   signal: AbortSignal,
+  ready: () => void = () => undefined,
 ): Promise<void> {
   await verifyTrustedBrokerDirectories(config);
   const server = new TrustedBundlePushSocketServer(
@@ -118,6 +121,7 @@ export async function runTrustedBroker(
   if (signal.aborted) return;
   await server.start();
   try {
+    if (!signal.aborted) ready();
     await new Promise<void>((resolve) => {
       signal.addEventListener("abort", () => resolve(), { once: true });
       if (signal.aborted) resolve();
@@ -128,12 +132,15 @@ export async function runTrustedBroker(
 }
 
 async function main(): Promise<void> {
-  if (process.argv.length !== 2) throw new Error("No arguments accepted");
-  const config = readTrustedBrokerConfig(process.env);
-  const controller = new AbortController();
-  process.once("SIGINT", () => controller.abort());
-  process.once("SIGTERM", () => controller.abort());
-  await runTrustedBroker(config, controller.signal);
+  const channel = new RuntimeWorkerChannel(
+    RuntimeRole.Push,
+    process.argv.slice(2),
+  );
+  await channel.run(async () => {
+    if (channel.args.length !== 0) throw new Error("No arguments accepted");
+    const config = readTrustedBrokerConfig(process.env);
+    await runTrustedBroker(config, channel.signal, () => channel.ready());
+  });
 }
 
 if (isEntryPoint(import.meta.url))

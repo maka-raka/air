@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+import { RuntimeWorkerChannel } from "./runtime-worker-channel.js";
+import { RuntimeRole } from "../application/supervise-runtime.js";
+import { once } from "node:events";
 import { join, resolve } from "node:path";
 import {
   isEntryPoint,
@@ -202,17 +205,28 @@ export async function composeConsole(
 export const CONSOLE_USAGE = "Usage: air-ui [--env-file <path>]";
 
 async function main(): Promise<void> {
-  const rest = loadEnvFile(process.argv.slice(2));
-  if (rest.length > 0) throw new Error(CONSOLE_USAGE);
-  const config = readConsoleConfig(process.env);
-  const server = consoleServer(await composeConsole(config));
-  process.once("SIGINT", () => server.close());
-  process.once("SIGTERM", () => server.close());
-  server.listen(config.port, config.host, () =>
-    console.log(
-      `AIR console: http://localhost:${config.port}/ (${config.owner}/${config.repo}, read-only, bound to ${config.host})`,
-    ),
+  const channel = new RuntimeWorkerChannel(
+    RuntimeRole.Ui,
+    process.argv.slice(2),
   );
+  await channel.run(async () => {
+    const rest = channel.supervised ? channel.args : loadEnvFile(channel.args);
+    if (rest.length > 0) throw new Error(CONSOLE_USAGE);
+    const config = readConsoleConfig(process.env);
+    const server = consoleServer(await composeConsole(config));
+    if (channel.signal.aborted) return;
+    channel.signal.addEventListener("abort", () => server.close(), {
+      once: true,
+    });
+    const closed = once(server, "close");
+    server.listen(config.port, config.host, () => {
+      channel.ready();
+      console.log(
+        `AIR console: http://localhost:${config.port}/ (${config.owner}/${config.repo}, read-only, bound to ${config.host})`,
+      );
+    });
+    await closed;
+  });
 }
 
 if (isEntryPoint(import.meta.url))

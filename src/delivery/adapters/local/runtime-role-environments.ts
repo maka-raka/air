@@ -146,7 +146,7 @@ function validateRole(role: Role, env: Vars, repository: string): void {
   same(value(env, "AIR_MODE"), Lite, "mode");
 }
 
-/** Only non-secret facts leave validation; no environment is loaded into process.env. */
+/** Reads role environments without mutating process.env. */
 export class RuntimeRoleEnvironments {
   validate(envs: Environments, repository: string) {
     for (const role of Object.keys(Roles) as Role[])
@@ -263,6 +263,11 @@ export class RuntimeRoleEnvironments {
   }
 
   async read(directory: string, checkout: string, repository: string) {
+    return (await this.snapshot(directory, checkout, repository)).settings;
+  }
+
+  /** The same validated bytes are available to exactly one child role. */
+  async snapshot(directory: string, checkout: string, repository: string) {
     const root = absolute(directory);
     if ((await realpath(root)) !== root)
       throw new Error("Role directory must be canonical");
@@ -277,7 +282,11 @@ export class RuntimeRoleEnvironments {
     const envs = {} as Record<Role, Vars>;
     for (const role of Object.keys(Roles) as Role[])
       envs[role] = await this.readRole(join(root, `${role}.env`), role);
-    return this.validate(envs, repository);
+    const settings = this.validate(envs, repository);
+    return {
+      settings,
+      environment: (role: Role) => ({ ...envs[role] }),
+    };
   }
 
   private requireOwner(uid: number): void {

@@ -172,8 +172,23 @@ test("reads private files outside checkout and refuses weak permissions and syml
       policy.read(secrets, root, identity.AIR_REPOSITORY),
       /outside/,
     );
+    const snapshot = await policy.snapshot(
+      secrets,
+      checkout,
+      identity.AIR_REPOSITORY,
+    );
+    const queueEnv = snapshot.environment("queue");
+    assert.equal(queueEnv.ANTHROPIC_API_KEY, "model-key");
+    assert.equal(queueEnv.AIR_AGENT_TOKEN, undefined);
+    assert.equal(snapshot.environment("push").ANTHROPIC_API_KEY, undefined);
+    assert.equal(
+      snapshot.environment("poller").AIR_GITHUB_TOKEN,
+      "poller-token",
+    );
+    assert.equal(snapshot.environment("command").AIR_GITHUB_TOKEN, undefined);
     const file = join(secrets, "queue.env");
     await chmod(file, 0o644);
+    assert.deepEqual(snapshot.environment("queue"), queueEnv);
     await assert.rejects(
       policy.read(secrets, checkout, identity.AIR_REPOSITORY),
       /private queue.env/,

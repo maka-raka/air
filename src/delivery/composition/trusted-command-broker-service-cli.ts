@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { RuntimeWorkerChannel } from "./runtime-worker-channel.js";
+import { RuntimeRole } from "../application/supervise-runtime.js";
 import { composeAgent, executeAgentInvocation } from "./agent-cli.js";
 import { isEntryPoint, positiveInteger, required, type Env } from "./config.js";
 import {
@@ -32,6 +34,7 @@ type Config = ReturnType<typeof readCommandBrokerServiceConfig>;
 export async function runCommandBrokerService(
   config: Config,
   signal: AbortSignal,
+  ready: () => void = () => undefined,
 ): Promise<void> {
   if (signal.aborted) return;
   const services = await composeAgent(
@@ -58,6 +61,7 @@ export async function runCommandBrokerService(
   if (signal.aborted) return;
   await control.start();
   try {
+    if (!signal.aborted) ready();
     await new Promise<void>((resolve) => {
       signal.addEventListener("abort", () => resolve(), { once: true });
       if (signal.aborted) resolve();
@@ -69,12 +73,17 @@ export async function runCommandBrokerService(
 }
 
 async function main(): Promise<void> {
-  if (process.argv.length !== 2) throw new Error("No arguments accepted");
-  const config = readCommandBrokerServiceConfig(process.env);
-  const controller = new AbortController();
-  process.once("SIGINT", () => controller.abort());
-  process.once("SIGTERM", () => controller.abort());
-  await runCommandBrokerService(config, controller.signal);
+  const channel = new RuntimeWorkerChannel(
+    RuntimeRole.Command,
+    process.argv.slice(2),
+  );
+  await channel.run(async () => {
+    if (channel.args.length !== 0) throw new Error("No arguments accepted");
+    const config = readCommandBrokerServiceConfig(process.env);
+    await runCommandBrokerService(config, channel.signal, () =>
+      channel.ready(),
+    );
+  });
 }
 
 if (isEntryPoint(import.meta.url))
