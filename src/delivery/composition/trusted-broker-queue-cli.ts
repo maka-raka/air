@@ -56,9 +56,9 @@ async function main(): Promise<void> {
   );
   await channel.run(async () => {
     const managed = readManagedQueueArgs(channel.args);
-    if (channel.supervised && !managed)
+    if (channel.managed && !managed)
       throw new Error("Supervised queue requires verified managed release");
-    const config = readBrokerQueueConfig(process.env);
+    const config = readBrokerQueueConfig(await channel.environment());
     const session = managed
       ? await new ManagedBrokerSession().open(
           await planRuntimeRelease(managed.manifest, managed.commit),

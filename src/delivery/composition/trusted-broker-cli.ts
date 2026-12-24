@@ -138,7 +138,7 @@ async function main(): Promise<void> {
   );
   await channel.run(async () => {
     if (channel.args.length !== 0) throw new Error("No arguments accepted");
-    const config = readTrustedBrokerConfig(process.env);
+    const config = readTrustedBrokerConfig(await channel.environment());
     await runTrustedBroker(config, channel.signal, () => channel.ready());
   });
 }
