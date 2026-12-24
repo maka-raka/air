@@ -182,6 +182,26 @@ host acceptance, signed integrity verification, service readiness and
 quiescent shutdown still belong to the actual runtime. The bare
 `air up` command is deliberately refused until orchestration is reviewed.
 
+### Managed lifecycle contract (not yet activated)
+
+The application supervisor defines the startup order: push broker, command
+broker, read-only UI, queue, then poller. Each must report role-specific
+readiness before the next starts; process liveness alone is not readiness.
+A startup failure or unexpected exit interrupts further startup, without
+automatic restart or fallback to the legacy launcher. On shutdown, both
+intake roles receive graceful stop requests (poller first, then queue).
+Both exits must be confirmed before checking agent/finisher quiescence.
+If intake termination or inventory is unconfirmed, the supervisor refuses
+to stop the remaining brokers. It never kills agent containers or removes
+state. Partial startup before the queue is created needs no queue drain.
+
+This change establishes and tests the application lifecycle port only.
+The concrete trusted child-process adapter, verified readiness signals,
+exclusive ownership and repository-scoped inventory drain must be wired
+and tested before exposing actual startup. `air up --check` remains the
+only supported managed up operation; do not interpret the lifecycle tests
+as Docker Desktop acceptance or production admission.
+
 ## 1. Environment files
 
 Create three files next to `compose.yaml` from the templates in `docker/env/`. They are git-ignored.
