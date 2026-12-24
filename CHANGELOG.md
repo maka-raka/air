@@ -2,6 +2,12 @@
 
 Changes that affect projects using AIR. Versions follow semver; before 1.0 a minor version may break.
 
+## Unreleased
+
+### Changed
+
+- **The runtime image includes the Docker client.** It now carries the Docker CLI 29.10.2 and the Compose plugin 5.8.1, static release binaries pinned by SHA-256 per architecture, without the daemon, containerd or runc. The contained queue of the upcoming managed runtime starts agents with them ([ADR-0018](docs/architecture/adr/0018-containerized-trusted-runtime.md)). The image grows by about 70 MB. No role gets access to a Docker socket from this change.
+
 ## 0.5.0-rc.2 (2026-12-24)
 
 Release candidate for the project-local managed Docker runtime ([Running AIR in Docker](docs/engineering/docker.md)). It is published as a GitHub pre-release. After the release, a maintainer can publish its Docker images with the manual **Docker distribution** workflow; the managed commands below need the `air-images.json` that workflow attaches. Actual macOS Docker Desktop host acceptance is still open (#195).

@@ -75,6 +75,9 @@ jobs:
       - name: Managed project plan resolves on native Compose (ADR-0018)
         run: bash docker/runtime/compose-plan-smoke.sh air:ci
 
+      - name: Contained queue reaches the engine only through the socket group (ADR-0018)
+        run: bash docker/runtime/engine-socket-smoke.sh air:ci
+
       - name: Poller refuses to start without configuration
         run: |
           set +e
@@ -294,6 +297,9 @@ jobs:
 
       - name: Managed project plan resolves on native Compose (ADR-0018)
         run: bash docker/runtime/compose-plan-smoke.sh air:ci
+
+      - name: Contained queue reaches the engine only through the socket group (ADR-0018)
+        run: bash docker/runtime/engine-socket-smoke.sh air:ci
 
       - name: Broker-only agent rejects legacy credentials and missing sockets
         run: |

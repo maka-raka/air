@@ -173,6 +173,7 @@ test("only the queue reaches the Docker API", () => {
     type: "bind",
     source: "/var/run/docker.sock",
     target: "/run/docker.sock",
+    read_only: true,
     bind: { create_host_path: false },
   });
 });

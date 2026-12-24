@@ -321,6 +321,7 @@ export class RuntimeComposePlan {
         type: "bind",
         source: host.engineSocket,
         target: ContainerSocket,
+        read_only: true,
         bind: { create_host_path: false },
       },
     ];
