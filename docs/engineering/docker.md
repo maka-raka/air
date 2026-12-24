@@ -195,12 +195,22 @@ If intake termination or inventory is unconfirmed, the supervisor refuses
 to stop the remaining brokers. It never kills agent containers or removes
 state. Partial startup before the queue is created needs no queue drain.
 
-This change establishes and tests the application lifecycle port only.
-The concrete trusted child-process adapter, verified readiness signals,
-exclusive ownership and repository-scoped inventory drain must be wired
-and tested before exposing actual startup. `air up --check` remains the
-only supported managed up operation; do not interpret the lifecycle tests
-as Docker Desktop acceptance or production admission.
+The trusted process factory now selects five fixed installed entrypoints and
+passes only the validated snapshot for the corresponding role plus explicit
+PATH and HOME. No shell, inherited Node flags, combined env files, or target
+checkout `.env.air` are used. Child output is not forwarded; readiness uses a
+private IPC message after the push/control socket or UI listener binds, or
+a successful queue/poll round. This is a service readiness signal, not proof
+of overall host acceptance or authorization. The queue requires managed release
+verification. Timeout or unknown termination is an error, never a forced kill.
+Intake roles abort on loss of the parent IPC connection; support roles are not
+signalled solely because that connection is lost.
+
+The application lifecycle and child-process contracts are implemented and tested;
+exclusive ownership, admission checks and repository-scoped inventory drain
+must still be wired before exposing actual startup. `air up --check` remains
+the only supported managed up operation. Do not invoke internal supervised
+workers manually or interpret these tests as Docker Desktop acceptance.
 
 ## 1. Environment files
 
