@@ -74,6 +74,8 @@ import { DemoMode } from "./demo-mode.js";
 import { AgentPushResult } from "../adapters/local/agent-push-socket-client.js";
 import { runAgentPush } from "./agent-push-cli.js";
 import { runRuntimeUp } from "./runtime-up-cli.js";
+import { RuntimeAction } from "../application/runtime-control.js";
+import { runtimeControlCommand } from "./runtime-control-cli.js";
 import { dockerRuntimeCommand, setupRuntime } from "./runtime-release-cli.js";
 import { AgentCommandSocketClient } from "../adapters/local/agent-command-socket-client.js";
 import type { AgentCommandReply } from "../adapters/local/agent-command-protocol.js";
@@ -151,6 +153,9 @@ export const USAGE = `Usage:
   air setup <manifest-file> <approved-commit-sha>
   air up --check <manifest-file> <approved-commit-sha> <role-env-directory>
   air up --pilot <manifest-file> <approved-commit-sha> <role-env-directory> --host-accepted
+  air status <repository-id>
+  air logs <repository-id>
+  air down <repository-id>
   air audit verify <file>
 
 Options: --env-file <path> (default: .env.air when present; not for brokered commands)`;
@@ -758,6 +763,13 @@ async function main(): Promise<void> {
     const { text, ok } = await auditVerify(argv.slice(1));
     console.log(text);
     process.exitCode = ok ? ExitCode.Ok : ExitCode.Rejected;
+    return;
+  }
+  const runtimeAction = Object.values(RuntimeAction).find(
+    (action) => action === argv[0],
+  );
+  if (runtimeAction) {
+    console.log(await runtimeControlCommand(runtimeAction, argv.slice(1)));
     return;
   }
   if (argv[0] === AgentCliCommand.Up) {
