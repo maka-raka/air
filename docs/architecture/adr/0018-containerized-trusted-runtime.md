@@ -38,7 +38,7 @@ Patching the agent for Docker Desktop would leave two security models, one per h
 
    None of the host sockets is mounted into a container. The private role files stay outside the checkout.
 
-3. **Sockets and state live on named Docker volumes, never bind mounts.** Each Compose project has separate volumes: push socket, command socket root, command control, poller state and launch queue, integrity checkpoint, and audit. The sockets are ordinary Linux sockets inside the Docker engine. Every role and agent runs as the same non-root user from the AIR images, so the existing checks hold unchanged inside the containers: owner equals self, mode `0600`, `0700` directories, canonical paths. This is the topology the broker CI smoke test already runs (`docker/broker/smoke.sh`).
+3. **Sockets and state live on named Docker volumes, never bind mounts.** Each Compose project has separate volumes: push socket, command socket root, command control, poller state and launch queue, integrity checkpoint, and audit. The sockets are ordinary Linux sockets inside the Docker engine. Every role and agent runs as the same non-root user from the AIR images, so the existing checks hold unchanged inside the containers: owner equals self, mode `0600`, `0700` directories, canonical paths. This is the topology the broker CI smoke test already runs (`docker/broker/smoke.sh`). A fresh named volume is owned by root, so a one-shot trusted `volume-init` service (root, only `CHOWN`, no network) sets each volume to the runtime user and `0700` before any role starts.
 
 4. **Mounts follow least privilege, as in ADR-0016.**
    - The push broker mounts its socket, ingress, quarantine and approval volumes. The agent never sees the last three.
@@ -49,7 +49,9 @@ Patching the agent for Docker Desktop would leave two security models, one per h
 
 5. **Readiness comes from each role's own healthcheck, not fork IPC.** A role reports healthy after the same signal it sends today: socket or listener bound, or a successful queue or poll round. `RuntimeService.ready` resolves on a healthy state and rejects on an unhealthy state or a timeout. `stop()` sends the role's graceful stop signal and resolves only on a clean exit (code 0). It never kills. The supervisor's ordering, drain and retention rules do not change.
 
-6. **Credentials reach each role as Compose secrets.** These are files under `/run/secrets`, mode `0400`, readable only by that role's user. They are not passed as environment variables and are not visible in `docker inspect`. Each role gets only its own secrets. The supervisor builds the secret files from the already validated role snapshots in a private temporary directory and removes them after the services start.
+6. **Credentials reach each role as Compose secrets.** These are read-only files under `/run/secrets`. They are not in the container configuration, so `docker inspect` doesn't show them. Each role mounts only its own. The supervisor writes them from the already validated role snapshots into a private `0700` directory on the host and removes them after the services start.
+
+   Outside Swarm, Compose ignores a secret's `mode` and `uid`. The secret is a plain bind mount that keeps the host owner. A `0600` file owned by the operator is unreadable to the runtime user on native Linux, while Docker Desktop happens to show it as the container user's. So the files are `0644`. The boundary is the private host directory plus the fact that only that role mounts the file, read-only. Inside the container the role's user is the only one running.
 
 7. **Only the queue gets the Docker API.** As today, it starts the agents and reads the scoped inventory. Access to the Docker API is equivalent to root on the engine, so giving the queue the socket's group adds no privilege. No other role, and no agent, gets the Docker socket or a supplementary group.
 
@@ -91,13 +93,35 @@ Patching the agent for Docker Desktop would leave two security models, one per h
    - the agent connects and the identity probe passes;
    - the in-container owner and `0600` checks pass;
    - a second agent can't reach another issue's socket;
-   - Compose secrets show up as `0400` files owned by the role's user.
+   - Compose secrets are read-only files in that role only, absent from its configuration.
 
-   Record the Engine and Compose versions required (volume subpaths need Engine 26 or later).
+   **Done** in `docker/runtime/volume-sockets-smoke.sh` ([#233](https://github.com/maka-raka/air/pull/233)), which runs in both native Docker CI jobs. It passed on:
+   - Docker Desktop on macOS (Apple silicon, Engine 29.10.2, Compose 5.8.1);
+   - native Linux AMD64 (Engine 29.4.2, Compose 5.1.3);
+   - native Linux ARM64 (Engine 28.0.4, Compose 2.38.2).
 
-2. **Slice 1:** container lifecycle adapter, project plan and secrets for the push and command brokers. The queue starts agents against volume sockets.
-3. **Slice 2:** poller, console and queue as containers. Remove the fork-based path.
-4. **Acceptance:** repeat the whole operator runbook (`security-hardening-sprint.md`) on Docker Desktop and on Linux. Record the results in #195 and #112.
+   In all three, the agent saw both sockets as `uid=1000 mode=600` on read-only subpath mounts, both identities matched, the other issue's socket was not mounted, a missing issue socket refused the agent, and the brokers exited 0 on stop. The spike found the secret ownership behaviour in §6. Volume subpaths need Engine 26 or later.
+
+The five roles can't move in separate steps:
+
+- the queue talks to the command broker over its lifecycle socket and checks both broker sockets with `lstat`;
+- the poller writes the launch queue and integrity checkpoint the queue and brokers read.
+
+Split across the macOS VM boundary, these fail the same way the agent's sockets did. So the slices build the container pieces first and switch all five roles at once:
+
+2. **Worker container mode.** `RuntimeWorkerChannel` gets a contained mode: readiness writes a marker on the role's tmpfs for its healthcheck, and `SIGTERM` is the stop request. Roles read their credentials from the secrets directory, with no shell wrapper. Not wired yet.
+3. **Project plan.** `RuntimeComposePlan` renders `volume-init`, the five roles and the agent service from the lock and the validated role snapshots:
+   - volumes and per-role mounts (§3–4);
+   - secrets (§6);
+   - healthchecks (§5);
+   - the console on `127.0.0.1`;
+   - the Docker socket for the queue only.
+
+   CI validates it with `docker compose config`. Not wired yet.
+
+4. **Lifecycle adapters.** `ContainerRuntimeServices` (Compose start with health wait, stop requiring exit 0, never kill) and `RuntimeSecretStage`. Check how the queue reaches the engine's Docker socket as the runtime user on each host type, including the socket's group on Docker Desktop. A credential-free CI smoke test starts the whole project with fixture roles.
+5. **Switch.** `air up --pilot`, `air up --check` and `air doctor --runtime` use the container topology. Role-file paths become volume names. The fork-based path and the host-side socket checks are removed. Docs are updated.
+6. **Acceptance:** repeat the whole operator runbook (`security-hardening-sprint.md`) on Docker Desktop and on Linux. Record the results in #195 and #112.
 
 Each slice keeps `air up --check`, `air doctor --runtime` and the CI smoke tests in step with the new topology.
 
