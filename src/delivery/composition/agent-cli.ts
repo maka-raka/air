@@ -148,6 +148,7 @@ export const USAGE = `Usage:
   air doctor [--strict]
   air docker verify <manifest-file> <approved-commit-sha>
   air docker plan <manifest-file> <approved-commit-sha>
+  air setup --roles <absolute-new-role-directory>
   air setup <manifest-file> <approved-commit-sha>
   air up --check <manifest-file> <approved-commit-sha> <role-env-directory>
   air up --pilot <manifest-file> <approved-commit-sha> <role-env-directory> --host-accepted
