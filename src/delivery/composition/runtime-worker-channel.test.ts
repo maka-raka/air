@@ -24,7 +24,7 @@ test("real worker reports readiness and handles termination without inherited en
     `
     import { RuntimeWorkerChannel } from ${JSON.stringify(channelUrl)};
     const channel = new RuntimeWorkerChannel("poller", process.argv.slice(2));
-    if (!channel.supervised || channel.args.length || process.env.NODE_OPTIONS) process.exit(1);
+    if (!channel.supervised || channel.args.length || channel.repositoryId !== 42 || process.env.NODE_OPTIONS) process.exit(1);
     await channel.run(async () => {
       channel.ready();
       await new Promise(resolve => {
@@ -38,7 +38,7 @@ test("real worker reports readiness and handles termination without inherited en
     entry,
     cwd,
     args: ["--supervised"],
-    env: {},
+    env: { AIR_MANAGED_REPOSITORY_ID: "42" },
     readyTimeoutMs: 5_000,
     stopTimeoutMs: 5_000,
   });
