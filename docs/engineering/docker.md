@@ -84,6 +84,40 @@ operator host (not in the agent), using an up-to-date GitHub CLI and read-only
 release/registry access. A nonzero exit means the release must not be used.
 Successful provenance does not replace host isolation or security acceptance.
 
+### Guided private pilot onboarding
+
+From the root of the disposable target repository, using an independently
+reviewed installed CLI, verified-release inputs and clean trusted PATH:
+
+```sh
+air onboard --prepare air-images.json "$COMMIT" /absolute/private/air-roles
+```
+
+This first checks the fresh external target directory, verifies the release
+and saves or matches the project runtime lock, then creates private role
+templates bound to the repository hint in that exact verified lock. It
+does not start services, prompt for tokens, issue credentials, authenticate
+as a role, pull images or modify existing role directories. If the release
+step or scaffold fails, inspect the retained state; the lock might already
+exist and an incomplete scaffold is never automatically removed.
+
+Fill the scoped role credentials and reviewed settings manually. Prepare
+the approved local image digests and isolated Docker egress network as
+described below. Repeat with the **same independently approved SHA**:
+
+```sh
+air onboard --check air-images.json "$COMMIT" /absolute/private/air-roles
+```
+
+Check mode delegates to the read-only startup preflight: it verifies the
+release, lock, role files, local images/agent egress and empty scoped
+inventory; it does not create or repair configuration. Only after the
+separate host acceptance and live admission steps are satisfied use
+`air up --pilot ... --host-accepted`. The wizard never accepts the host
+acceptance flag or starts the runtime. Standalone setup and preflight commands
+remain available. Use a fresh root for --prepare; use --check after manual
+configuration rather than attempting to overwrite an existing root.
+
 ### Prepare private role templates
 
 For a disposable private target, from its root with a reviewed installed AIR
