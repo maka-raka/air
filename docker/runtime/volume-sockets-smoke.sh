@@ -51,7 +51,7 @@ echo "PASS: brokers healthy on volume sockets"
   const assert = require("node:assert/strict");
   const fs = require("node:fs");
   const mounts = fs.readFileSync("/proc/self/mountinfo", "utf8").split("\n").filter(Boolean).map((l) => l.split(" "));
-  for (const name of ["push_read_token", "push_app_key"]) {
+  for (const name of ["AIR_PUSH_READ_TOKEN", "AIR_GITHUB_APP_PRIVATE_KEY_PEM"]) {
     const path = "/run/secrets/" + name;
     const st = fs.statSync(path);
     console.log(`secret ${name}: uid=${st.uid} mode=${(st.mode & 0o777).toString(8)}`);

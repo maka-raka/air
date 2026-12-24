@@ -216,9 +216,9 @@ async function main(): Promise<void> {
     process.argv.slice(2),
   );
   await channel.run(async () => {
-    const rest = channel.supervised ? channel.args : loadEnvFile(channel.args);
+    const rest = channel.managed ? channel.args : loadEnvFile(channel.args);
     if (rest.length > 0) throw new Error(CONSOLE_USAGE);
-    const config = readConsoleConfig(process.env);
+    const config = readConsoleConfig(await channel.environment());
     const server = consoleServer(
       await composeConsole(config, undefined, channel.repositoryId),
     );

@@ -389,9 +389,9 @@ async function main(): Promise<void> {
     process.argv.slice(2),
   );
   await channel.run(async () => {
-    const rest = channel.supervised ? channel.args : loadEnvFile(channel.args);
+    const rest = channel.managed ? channel.args : loadEnvFile(channel.args);
     if (rest.length > 0) throw new Error(LOCAL_USAGE);
-    const config = readLocalConfig(process.env);
+    const config = readLocalConfig(await channel.environment());
     if (config.demo) console.error(config.demo.banner());
     const poller = await composeLocal(config, undefined, channel.repositoryId);
     console.log(

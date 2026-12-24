@@ -47,9 +47,12 @@ services:
     depends_on:
       volume-init: { condition: service_completed_successfully }
     secrets:
-      - push_read_token
-      - push_app_key
+      - source: push_read_token
+        target: AIR_PUSH_READ_TOKEN
+      - source: push_app_key
+        target: AIR_GITHUB_APP_PRIVATE_KEY_PEM
     environment:
+      AIR_MANAGED_REPOSITORY_ID: "42"
       AIR_REPOSITORY: fixture/project
       AIR_PUSH_REPOSITORY_ID: "42"
       AIR_GITHUB_APP_ID: "1"
@@ -59,28 +62,18 @@ services:
       AIR_PUSH_INGRESS_DIR: /broker/ingress
       AIR_PUSH_QUARANTINE_DIR: /broker/quarantine
       AIR_PUSH_APPROVAL_DIR: /broker/approvals
-    # Secrets are files; the existing CLI reads them from its environment.
+    # Contained mode reads credentials from /run/secrets and marks readiness.
     entrypoint:
-      - sh
-      - -c
-      - >-
-        AIR_PUSH_READ_TOKEN="$$(cat /run/secrets/push_read_token)"
-        AIR_GITHUB_APP_PRIVATE_KEY_PEM="$$(cat /run/secrets/push_app_key)"
-        exec node /opt/air/dist/src/delivery/composition/trusted-broker-cli.js
+      - node
+      - /opt/air/dist/src/delivery/composition/trusted-broker-cli.js
+      - --contained
     volumes:
       - push-socket:/broker/socket
       - push-ingress:/broker/ingress
       - push-quarantine:/broker/quarantine
       - push-approvals:/broker/approvals
-    healthcheck: &identity-health
-      test:
-        - CMD
-        - node
-        - -e
-        - >-
-          require("node:http").get({socketPath: process.argv[1], path: "/v1/identity"},
-          r => process.exit(r.statusCode === 200 ? 0 : 1)).on("error", () => process.exit(1))
-        - /broker/socket/push.sock
+    healthcheck: &health
+      test: [CMD, test, -f, /tmp/air-ready]
       interval: 1s
       timeout: 3s
       retries: 30
@@ -114,7 +107,7 @@ services:
     volumes:
       - command-root:/commands
     healthcheck:
-      <<: *identity-health
+      <<: *health
       test:
         - CMD
         - node

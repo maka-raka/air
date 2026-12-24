@@ -79,7 +79,7 @@ async function main(): Promise<void> {
   );
   await channel.run(async () => {
     if (channel.args.length !== 0) throw new Error("No arguments accepted");
-    const config = readCommandBrokerServiceConfig(process.env);
+    const config = readCommandBrokerServiceConfig(await channel.environment());
     await runCommandBrokerService(config, channel.signal, () =>
       channel.ready(),
     );
