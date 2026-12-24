@@ -84,6 +84,35 @@ operator host (not in the agent), using an up-to-date GitHub CLI and read-only
 release/registry access. A nonzero exit means the release must not be used.
 Successful provenance does not replace host isolation or security acceptance.
 
+### Prepare private role templates
+
+For a disposable private target, from its root with a reviewed installed AIR
+CLI and a clean trusted PATH, choose a new absolute role directory outside
+the checkout (its existing parent must be canonical, owned by the operator,
+and not writable by others):
+
+```sh
+air setup --roles /absolute/private/air-roles
+```
+
+This creates the five schema-derived role files (0600) and their separate
+private state, launch, integrity and broker directories (0700). The local
+credential-free origin is only a repository hint. Shared paths, lite mode,
+required state anchors and localhost UI binding are prefilled. Repository
+IDs, logins, signing material, tokens, approved baseline, launch phases,
+Docker socket, egress settings and other required values must be filled
+manually using the independently reviewed scoped pilot configuration.
+Choose one queue model credential. Never source the files together or commit
+them; they are deliberately outside the target checkout.
+
+Existing directories (even empty ones), symlinks, overlapping checkout
+paths and unsafe parents are refused. No existing files are replaced or
+read and no credentials are generated, copied or printed. If creation is
+interrupted, the incomplete root is retained; inspect it manually and
+choose a new root rather than overwriting. Keep paths short enough for the
+host's Unix socket limits. This step creates no runtime lock, pulls no image,
+and does not run Docker or authorize a pilot.
+
 ### Prepare a project-local runtime lock
 
 From the root of the target Git checkout with a credential-free GitHub origin,
