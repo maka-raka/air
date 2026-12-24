@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { RuntimeWorkerChannel } from "./runtime-worker-channel.js";
+import { RuntimeRole } from "../application/supervise-runtime.js";
 import { AllowProtectedChange } from "../application/allow-protected-change.js";
 import { GitHubPullRequestFilesHttpAdapter } from "../adapters/github/pull-request-files-http-adapter.js";
 import { resolve, join } from "node:path";
@@ -376,22 +378,31 @@ const consoleLog: PollLog = {
 export const LOCAL_USAGE = "Usage: air-local [--env-file <path>]";
 
 async function main(): Promise<void> {
-  const rest = loadEnvFile(process.argv.slice(2));
-  if (rest.length > 0) throw new Error(LOCAL_USAGE);
-  const config = readLocalConfig(process.env);
-  if (config.demo) console.error(config.demo.banner());
-  const poller = await composeLocal(config);
-  const controller = new AbortController();
-  process.once("SIGINT", () => controller.abort());
-  process.once("SIGTERM", () => controller.abort());
-  console.log(
-    `AIR local: polling ${config.owner}/${config.repo} every ${config.pollIntervalMs} ms (Ctrl+C to stop)`,
+  const channel = new RuntimeWorkerChannel(
+    RuntimeRole.Poller,
+    process.argv.slice(2),
   );
-  if (config.launchPhases.length > 0)
+  await channel.run(async () => {
+    const rest = channel.supervised ? channel.args : loadEnvFile(channel.args);
+    if (rest.length > 0) throw new Error(LOCAL_USAGE);
+    const config = readLocalConfig(process.env);
+    if (config.demo) console.error(config.demo.banner());
+    const poller = await composeLocal(config);
     console.log(
-      `AIR local: agent runs requested for ${config.launchPhases.join(", ")} in ${resolve(config.launchDir)}`,
+      `AIR local: polling ${config.owner}/${config.repo} every ${config.pollIntervalMs} ms (Ctrl+C to stop)`,
     );
-  await runLocal(poller, config.pollIntervalMs, controller.signal, consoleLog);
+    if (config.launchPhases.length > 0)
+      console.log(
+        `AIR local: agent runs requested for ${config.launchPhases.join(", ")} in ${resolve(config.launchDir)}`,
+      );
+    await runLocal(poller, config.pollIntervalMs, channel.signal, {
+      outcomes: (outcomes) => {
+        channel.ready();
+        consoleLog.outcomes(outcomes);
+      },
+      failure: consoleLog.failure,
+    });
+  });
 }
 
 if (isEntryPoint(import.meta.url))
