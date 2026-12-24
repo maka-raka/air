@@ -13,11 +13,62 @@ checks image architecture, non-root execution, tool startup, egress profiles
 and isolated broker sockets with synthetic credentials. Both jobs must pass
 before the existing release gate can consider that commit tested.
 
-This is the build/verification prerequisite for #194. It does **not** publish
-images to GHCR or establish Docker Desktop host acceptance (#195). Client
-projects still use the current reviewed runtime setup until a separate
-distribution change provides attested digest-pinned images and a managed
-manifest. Do not use unverified image tags as a substitute.
+### Publish digest-pinned images (operator only)
+
+The manual **Docker distribution** workflow is intended for an already
+published, reviewed AIR release at the exact current main SHA. First
+configure the `docker-release` environment with appropriate independent
+approval and deployment branch protections, and verify the release-tag
+ruleset (#113). Do not dispatch the workflow until the maintainer authorizes
+publication and both architecture jobs and all release prerequisites pass.
+Never move an existing release tag to make this workflow accept it; use a
+new approved version/tag. The workflow verifies the tag object, release
+artifact and exact commit's CI; it builds and probes each architecture
+without registry write credentials, then an approval-gated job publishes
+the indexes without running the image code. The final attach job has release
+write permission but no package write permission.
+
+The workflow pushes unique, version-associated run tags for both images
+(no `latest`), verifies both platform digests in each registry index, attests
+the index digests and attaches an attested `air-images.json` to the release
+without overwriting an existing manifest. Incomplete publication does not
+authorize consumption; do not use an index unless the release manifest and
+attestations verify. Retain only reviewed release artifacts and handle
+failed-run tags according to the operator's retention policy. Registry
+visibility and permissions are separate owner decisions; the workflow
+does not change them.
+
+For a released version with an attached manifest, download and verify it
+before pulling (replace TAG with the approved release):
+
+```sh
+# COMMIT is the independently approved full release commit SHA.
+gh release download "$TAG" --repo maka-raka/air --pattern air-images.json
+signer=maka-raka/air/.github/workflows/docker-distribution.yml
+gh attestation verify air-images.json --repo maka-raka/air \
+  --signer-workflow "$signer" --source-ref refs/heads/main \
+  --source-digest "$COMMIT" --deny-self-hosted-runners
+jq -e --arg tag "$TAG" --arg commit "$COMMIT" '
+  .schemaVersion == 1 and .release == $tag and .commit == $commit and
+  .platforms == ["linux/amd64","linux/arm64"] and
+  (.images.runtime | test("^ghcr[.]io/maka-raka/air@sha256:[0-9a-f]{64}$")) and
+  (.images.agent | test("^ghcr[.]io/maka-raka/air-agent@sha256:[0-9a-f]{64}$"))
+' air-images.json >/dev/null
+runtime=$(jq -er '.images.runtime' air-images.json)
+agent=$(jq -er '.images.agent' air-images.json)
+# Authenticate to GHCR with read-only access when required.
+for image in "$runtime" "$agent"; do
+  gh attestation verify "oci://$image" --repo maka-raka/air \
+    --signer-workflow "$signer" --source-ref refs/heads/main \
+    --source-digest "$COMMIT" --deny-self-hosted-runners
+done
+docker pull "$runtime"
+docker pull "$agent"
+```
+
+This provides distribution artifacts, not a supported project-local
+runtime. #203 tracks consuming this manifest through a managed Compose
+configuration and CLI; #195 tracks actual Docker Desktop host acceptance.
 
 ## 1. Environment files
 
