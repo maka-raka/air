@@ -60,8 +60,8 @@ const starts = [
   "start:push",
   "start:command",
   "start:ui",
-  "start:queue",
   "start:poller",
+  "start:queue",
 ];
 const intakeStops = ["stop:poller", "stop:queue", "drain"];
 const supportStops = ["stop:ui", "stop:command", "stop:push"];
@@ -154,7 +154,7 @@ describe("SuperviseRuntime", () => {
       .get(RuntimeRole.Queue)
       ?.readiness.reject(new Error("private readiness failure"));
     await tick();
-    const expected = [...starts.slice(0, 4), "stop:queue", "drain"];
+    const expected = [...starts, "stop:poller", "stop:queue", "drain"];
     assert.deepEqual(lifecycle.events, expected);
     lifecycle.drain.resolve();
     await failure;
