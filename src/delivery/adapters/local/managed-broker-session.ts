@@ -10,8 +10,17 @@ import { requireInternalNetwork } from "./docker-egress-network.js";
 import { EgressProfile } from "./egress-connect-proxy.js";
 
 type Base = Omit<BrokerAgentDockerOptions, "commandSocket">;
+type Host = Pick<
+  Base,
+  | "repository"
+  | "dockerSocket"
+  | "egressNetwork"
+  | "egressProxy"
+  | "path"
+  | "home"
+>;
 type Inspect = (args: string[], env: NodeJS.ProcessEnv) => Promise<string>;
-type CheckNetwork = (base: Base) => Promise<void>;
+type CheckNetwork = (base: Host) => Promise<void>;
 const exec = promisify(execFile);
 const LocalTimeoutMs = 15_000;
 
@@ -44,13 +53,7 @@ export class ManagedBrokerSession {
     lock: RuntimeLock,
     base: Base,
   ): Promise<Readonly<{ docker: Base; close(): Promise<void> }>> {
-    if (base.repository.toLowerCase() !== lock.project.repository)
-      throw new Error(
-        "Runtime project origin differs from trusted repository configuration",
-      );
-    const plan = new BrokerComposePlan().render(lock);
-    await this.checkEgress(base);
-    await this.requireLocalImage(lock.release.agent, base);
+    const plan = await this.checkAgent(lock, base);
     const directory = await mkdtemp(join(tmpdir(), "air-managed-"));
     try {
       const composeFile = join(directory, "compose.json");
@@ -65,7 +68,23 @@ export class ManagedBrokerSession {
     }
   }
 
-  private async requireLocalImage(image: string, base: Base): Promise<void> {
+  async checkBoth(lock: RuntimeLock, base: Host): Promise<void> {
+    await this.checkAgent(lock, base);
+    await this.requireLocalImage(lock.release.runtime, base);
+  }
+
+  private async checkAgent(lock: RuntimeLock, base: Host): Promise<string> {
+    if (base.repository.toLowerCase() !== lock.project.repository)
+      throw new Error(
+        "Runtime project origin differs from trusted repository configuration",
+      );
+    const plan = new BrokerComposePlan().render(lock);
+    await this.checkEgress(base);
+    await this.requireLocalImage(lock.release.agent, base);
+    return plan;
+  }
+
+  private async requireLocalImage(image: string, base: Host): Promise<void> {
     try {
       const raw = await this.readImage(
         [
@@ -84,7 +103,7 @@ export class ManagedBrokerSession {
         throw new Error("Local image digest mismatch");
     } catch {
       throw new Error(
-        "Verified agent image is not available by digest on the selected Docker daemon; pull it explicitly before managed launch",
+        "Verified image is not available by digest on the selected Docker daemon; pull it explicitly before managed launch",
       );
     }
   }
