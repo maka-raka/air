@@ -23,6 +23,8 @@ export class RuntimeServiceProcess implements RuntimeService {
   readonly exited: Promise<void>;
   private readonly child: ChildProcess;
   private terminated = false;
+  private stopRequested = false;
+  private cleanExit = false;
   private stopping?: Promise<void>;
 
   constructor(private readonly options: Options) {
@@ -36,13 +38,16 @@ export class RuntimeServiceProcess implements RuntimeService {
       stdio: ["ignore", "ignore", "ignore", "ipc"],
     });
     this.exited = new Promise<void>((resolve) => {
-      const terminated = () => {
+      const terminated = (clean: boolean) => {
+        this.cleanExit = clean;
         this.terminated = true;
         resolve();
       };
-      this.child.once("exit", terminated);
+      this.child.once("exit", (code, signal) => {
+        terminated(this.stopRequested && code === 0 && signal === null);
+      });
       this.child.on("error", () => {
-        if (this.child.pid === undefined) terminated();
+        if (this.child.pid === undefined) terminated(true);
       });
     });
     this.ready = this.awaitReady();
@@ -79,8 +84,13 @@ export class RuntimeServiceProcess implements RuntimeService {
     return this.stopping;
   }
 
+  private requireCleanExit(): void {
+    if (!this.cleanExit) throw new Error("Managed service stop unconfirmed");
+  }
+
   private async gracefulStop(): Promise<void> {
-    if (this.terminated) return;
+    if (this.terminated) return this.requireCleanExit();
+    this.stopRequested = true;
     if (!this.child.kill(Terminate))
       throw new Error("Managed service stop unconfirmed");
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -94,6 +104,7 @@ export class RuntimeServiceProcess implements RuntimeService {
           );
         }),
       ]);
+      this.requireCleanExit();
     } finally {
       clearTimeout(timer);
     }

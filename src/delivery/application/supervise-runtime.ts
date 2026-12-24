@@ -21,7 +21,8 @@ export interface RuntimeService {
   readonly ready: Promise<void>;
   /** Resolves when termination has been confirmed, including unexpected exits. */
   readonly exited: Promise<void>;
-  /** Requests graceful stop and waits for confirmed exit. Never force-kills. */
+  /** Requests graceful stop and verifies clean completion. An abnormal or
+   * unsolicited exit is not proof that in-flight work ended. Never force-kills. */
   stop(): Promise<void>;
 }
 
