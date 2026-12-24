@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { RuntimeWorkerChannel } from "./runtime-worker-channel.js";
+import { RuntimeRole } from "../application/supervise-runtime.js";
 import { isEntryPoint, positiveInteger, required, type Env } from "./config.js";
 import { readModels, runLauncher } from "./launcher.js";
 import {
@@ -48,33 +50,44 @@ export function readManagedQueueArgs(args: readonly string[]) {
 }
 
 async function main(): Promise<void> {
-  const managed = readManagedQueueArgs(process.argv.slice(2));
-  const config = readBrokerQueueConfig(process.env);
-  const session = managed
-    ? await new ManagedBrokerSession().open(
-        await planRuntimeRelease(managed.manifest, managed.commit),
-        config.docker,
-      )
-    : null;
-  try {
-    await runQueue(session ? { ...config, docker: session.docker } : config);
-  } finally {
-    await session?.close();
-  }
+  const channel = new RuntimeWorkerChannel(
+    RuntimeRole.Queue,
+    process.argv.slice(2),
+  );
+  await channel.run(async () => {
+    const managed = readManagedQueueArgs(channel.args);
+    if (channel.supervised && !managed)
+      throw new Error("Supervised queue requires verified managed release");
+    const config = readBrokerQueueConfig(process.env);
+    const session = managed
+      ? await new ManagedBrokerSession().open(
+          await planRuntimeRelease(managed.manifest, managed.commit),
+          config.docker,
+        )
+      : null;
+    try {
+      await runQueue(
+        session ? { ...config, docker: session.docker } : config,
+        channel,
+      );
+    } finally {
+      await session?.close();
+    }
+  });
 }
 
 async function runQueue(
   config: ReturnType<typeof readBrokerQueueConfig>,
+  channel: RuntimeWorkerChannel,
 ): Promise<void> {
   const dispatcher = composeTrustedBrokerQueue(config);
-  const controller = new AbortController();
-  process.once("SIGINT", () => controller.abort());
-  process.once("SIGTERM", () => controller.abort());
-  await runLauncher(dispatcher, config.intervalMs, controller.signal, {
-    results: ({ dispatched, recovered }) =>
+  await runLauncher(dispatcher, config.intervalMs, channel.signal, {
+    results: ({ dispatched, recovered }) => {
+      channel.ready();
       console.log(
         `AIR broker queue: ${dispatched.length} dispatch, ${recovered.length} recovery results`,
-      ),
+      );
+    },
     failure: () => console.error("AIR broker queue: round refused"),
   });
 }
