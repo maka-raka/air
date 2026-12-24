@@ -66,6 +66,24 @@ docker pull "$runtime"
 docker pull "$agent"
 ```
 
+From the target project with the matching pinned AIR package installed, the
+read-only CLI check replaces the manual attestation and manifest checks:
+
+```sh
+# Use a reviewed host CLI, with gh authenticated and GHCR read access if needed.
+# TAG and COMMIT must be chosen independently by the operator.
+gh release download "$TAG" --repo maka-raka/air --pattern air-images.json
+npx --no air docker verify air-images.json "$COMMIT"
+```
+
+The command verifies the private snapshot of the manifest, matches the installed
+package version and the independently approved source commit, then verifies both
+digest-pinned image attestations. It does not pull or start containers, use AIR
+credential files, or save a trusted runtime configuration. Run it on the trusted
+operator host (not in the agent), using an up-to-date GitHub CLI and read-only
+release/registry access. A nonzero exit means the release must not be used.
+Successful provenance does not replace host isolation or security acceptance.
+
 This provides distribution artifacts, not a supported project-local
 runtime. #203 tracks consuming this manifest through a managed Compose
 configuration and CLI; #195 tracks actual Docker Desktop host acceptance.
