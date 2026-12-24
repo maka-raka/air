@@ -295,6 +295,7 @@ describe("ReadDeliveryDetail", () => {
       ["air-agent-41-build-x"],
     );
     assert.equal(detail?.card.agentRunning, false);
+    assert.equal(detail?.runsAt, "2026-11-19T11:00:00Z");
   });
 });
 

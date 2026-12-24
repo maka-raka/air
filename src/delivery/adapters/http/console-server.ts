@@ -97,9 +97,9 @@ export class ConsoleRequestHandler {
     const path = new URL(request.url, "http://console.invalid").pathname;
     if (path === HEALTH_PATH) return text(HttpStatus.Ok, "ok");
     if (path === ConsolePath.Board)
-      return this.render((o, at) => this.page.board(o, at));
+      return this.render((o, at) => this.page.board(o, at, new Date()));
     if (path === ConsolePath.Agents)
-      return this.render((o, at) => this.page.agents(o, at));
+      return this.render((o, at) => this.page.agents(o, at, new Date()));
     if (path.startsWith(ConsolePath.IssuePrefix))
       return this.issue(path.slice(ConsolePath.IssuePrefix.length));
     return text(HttpStatus.NotFound, "Not found");
@@ -111,14 +111,16 @@ export class ConsoleRequestHandler {
     let detail: DeliveryDetail | null;
     try {
       detail = await this.details.detail(Number(number));
-    } catch (error) {
-      return this.failed(error);
+    } catch {
+      return this.failed();
     }
     const found = detail;
     const response = await this.render((o, at) =>
-      found ? this.page.issue(found, o, at) : this.page.notFound(number, o, at),
+      found
+        ? this.page.issue(found, o, at, new Date())
+        : this.page.notFound(number, o, at, new Date()),
     );
-    if (found) return response;
+    if (found || response.status !== HttpStatus.Ok) return response;
     return { ...response, status: HttpStatus.NotFound };
   }
 
@@ -132,18 +134,16 @@ export class ConsoleRequestHandler {
         contentType: HTML,
         body: view(overview, readAt),
       };
-    } catch (error) {
-      return this.failed(error);
+    } catch {
+      return this.failed();
     }
   }
 
-  private failed(error: unknown): ConsoleResponse {
+  private failed(): ConsoleResponse {
     return {
       status: HttpStatus.ServiceUnavailable,
       contentType: HTML,
-      body: this.page.failure(
-        error instanceof Error ? error.message : String(error),
-      ),
+      body: this.page.failure(),
     };
   }
 }

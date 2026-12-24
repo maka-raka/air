@@ -103,6 +103,26 @@ const OWNERS: readonly FlowOwner[] = [
 ];
 
 const MINUTE_MS = 60_000;
+const RUN_SNAPSHOT_MAX_AGE_MS = MINUTE_MS;
+const CONTAINER_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/;
+
+function currentInventory(at: string | null, now: Date): boolean {
+  if (!at) return false;
+  const age = now.getTime() - Date.parse(at);
+  return age >= 0 && age <= RUN_SNAPSHOT_MAX_AGE_MS;
+}
+
+function inventoryNote(at: string | null): string {
+  return at
+    ? `Runtime status unknown — last snapshot ${escapeHtml(at)}. Check the launcher.`
+    : "Runtime status unknown — no valid snapshot. Check the launcher.";
+}
+
+function attach(run: AgentRun): string {
+  if (!run.running || !CONTAINER_NAME.test(run.name)) return "";
+  return `<code>docker exec -it ${escapeHtml(run.name)} tmux attach -t agent</code>`;
+}
+
 const HOUR_MINUTES = 60;
 const DAY_HOURS = 24;
 const PERCENT = 100;
@@ -248,26 +268,30 @@ function lensList(
 export class ConsolePage {
   constructor(private readonly options: ConsolePageOptions) {}
 
-  board(overview: DeliveryOverview, readAt: Date): string {
+  board(overview: DeliveryOverview, readAt: Date, now = readAt): string {
+    const current = currentInventory(overview.runs.at, now);
     return this.layout(
       ConsoleView.Board,
       overview,
       readAt,
       this.needsYou(overview) +
-        this.deliveryBoard(overview) +
+        this.deliveryBoard(overview, current) +
         this.flowMetrics(overview.flow),
+      now,
     );
   }
 
-  agents(overview: DeliveryOverview, readAt: Date): string {
+  agents(overview: DeliveryOverview, readAt: Date, now = readAt): string {
+    const current = currentInventory(overview.runs.at, now);
     return this.layout(
       ConsoleView.Agents,
       overview,
       readAt,
-      this.agentStats(overview) +
-        this.agentRuns(overview) +
+      this.agentStats(overview, current) +
+        this.agentRuns(overview, current) +
         this.launches(overview) +
         this.auditLog(overview),
+      now,
     );
   }
 
@@ -275,8 +299,10 @@ export class ConsolePage {
     detail: DeliveryDetail,
     overview: DeliveryOverview,
     readAt: Date,
+    now = readAt,
   ): string {
     const card = detail.card;
+    const current = currentInventory(detail.runsAt, now);
     const github = escapeHtml(this.options.issueUrl(card.issue));
     const detailLine = card.trustDetail
       ? `<p class="warn">${escapeHtml(card.trustDetail)}</p>`
@@ -294,22 +320,29 @@ ${detailLine}
       .join("");
     const progress = `<section aria-labelledby="phases" class="card"><h2 id="phases">Phases</h2><ol class="steps">${steps}</ol></section>`;
     const wide = `<div class="wide">${progress}${this.issueFlow(detail.flow)}${this.reports(detail.reports)}${this.timeline(detail.history, detail.records)}</div>`;
-    const side = `<div class="side">${this.nextStep(card)}${this.issueRuns(detail.runs)}${this.ignored(detail.ignoredRecords)}</div>`;
+    const side = `<div class="side">${this.nextStep(card, current)}${this.issueRuns(detail.runs, detail.runsAt, current)}${this.ignored(detail.ignoredRecords)}</div>`;
     return this.layout(
       ConsoleView.Board,
       overview,
       readAt,
       `${head}<div class="split">${wide}${side}</div>`,
+      now,
     );
   }
 
   /** An issue that is not open or carries no AIR state. */
-  notFound(issue: string, overview: DeliveryOverview, readAt: Date): string {
+  notFound(
+    issue: string,
+    overview: DeliveryOverview,
+    readAt: Date,
+    now = readAt,
+  ): string {
     return this.layout(
       ConsoleView.Board,
       overview,
       readAt,
       `<section class="card"><h1>Not in delivery</h1><p class="muted">Issue ${escapeHtml(issue)} is not open or has no AIR state.</p><a href="${ConsolePath.Board}">← Board</a></section>`,
+      now,
     );
   }
 
@@ -379,10 +412,10 @@ ${detailLine}
     return `<section aria-labelledby="timeline" class="card"><h2 id="timeline">Timeline</h2>${items ? `<ol class="timeline">${items}</ol>` : '<p class="empty">No signed history.</p>'}</section>`;
   }
 
-  private nextStep(card: DeliveryCard): string {
+  private nextStep(card: DeliveryCard, current: boolean): string {
     const attention = card.attention;
     if (!attention)
-      return `<section aria-labelledby="next" class="card"><h2 id="next">Next step</h2><p class="muted">${card.agentRunning ? "The agent is working." : "Nothing waits for an approver."}</p></section>`;
+      return `<section aria-labelledby="next" class="card"><h2 id="next">Next step</h2><p class="muted">${current && card.agentRunning ? "The agent is working." : "Nothing waits for an approver."}</p></section>`;
     const commands = attention.commands
       .map((command, index) => this.commandField(card.issue, command, index))
       .join("");
@@ -392,11 +425,17 @@ ${detailLine}
 <p class="note">The console never posts. Your own account does, so the approval counts.</p></section>`;
   }
 
-  private issueRuns(runs: readonly AgentRun[]): string {
+  private issueRuns(
+    runs: readonly AgentRun[],
+    at: string | null,
+    current: boolean,
+  ): string {
+    if (!current)
+      return `<section aria-labelledby="issue-runs" class="card"><h2 id="issue-runs">Agent runs</h2><p class="warn">${inventoryNote(at)}</p><a href="${ConsolePath.Agents}">All runs →</a></section>`;
     const items = runs
       .map(
         (run) =>
-          `<li><code>${escapeHtml(run.name)}</code> <span class="note">${escapeHtml(run.status)}</span>${run.running ? `<br><code>docker exec -it ${escapeHtml(run.name)} tmux attach -t agent</code>` : ""}</li>`,
+          `<li><code>${escapeHtml(run.name)}</code> <span class="note">${escapeHtml(run.status)}</span> ${attach(run)}</li>`,
       )
       .join("");
     return `<section aria-labelledby="issue-runs" class="card"><h2 id="issue-runs">Agent runs</h2>${items ? `<ul>${items}</ul>` : '<p class="empty">No agent containers for this issue.</p>'}<a href="${ConsolePath.Agents}">All runs →</a></section>`;
@@ -408,9 +447,9 @@ ${detailLine}
   }
 
   /** Shown when the overview could not be read at all. */
-  failure(message: string): string {
+  failure(): string {
     return this.document(
-      `<main><div class="error" role="alert"><h1>Could not read AIR state</h1><p>${escapeHtml(message)}</p><p>Retrying in ${this.options.refreshSeconds} s.</p></div></main>`,
+      `<main><div class="error" role="alert"><h1>Could not read AIR state</h1><p>Check the AIR runtime and trusted-source connectivity.</p><p>Retrying in ${this.options.refreshSeconds} s.</p></div></main>`,
     );
   }
 
@@ -419,17 +458,21 @@ ${detailLine}
     overview: DeliveryOverview,
     readAt: Date,
     body: string,
+    now: Date,
   ): string {
     const current = (v: ConsoleView) =>
       v === view ? ' aria-current="page"' : "";
     const running = overview.runs.runs.filter((run) => run.running).length;
+    const runtime = currentInventory(overview.runs.at, now)
+      ? `<span class="pill">${running} agent${running === 1 ? "" : "s"} running</span>`
+      : `<span class="pill bad">Runtime status unknown</span>`;
     return this.document(`
 <header><div class="bar">
 <div class="brand">AIR Console <span class="repo mono">${escapeHtml(this.options.repository)}</span></div>
 <nav aria-label="Sections"><a href="${ConsolePath.Board}"${current(ConsoleView.Board)}>Board</a><a href="${ConsolePath.Agents}"${current(ConsoleView.Agents)}>Agents &amp; audit</a></nav>
 <div class="status">
 <span class="pill">Read ${escapeHtml(readAt.toISOString().slice(11, 19))} UTC</span>
-<span class="pill">${running} agent${running === 1 ? "" : "s"} running</span>
+${runtime}
 ${this.auditPill(overview)}
 <span class="pill dark">Read-only</span>
 </div></div></header>
@@ -493,12 +536,12 @@ ${commands}
     return `<div><label for="${id}">Command</label><input class="cmd" id="${id}" readonly value="${escapeHtml(line)}"></div>`;
   }
 
-  private deliveryBoard(overview: DeliveryOverview): string {
+  private deliveryBoard(overview: DeliveryOverview, current: boolean): string {
     const columns = PHASES.map((phase) => {
       const cards = overview.cards.filter(
         (card) => card.position?.phase === phase,
       );
-      return `<div class="col"><div class="row"><h3>${PHASE_NAMES[phase]}</h3><span class="note">${cards.length}</span></div>${cards.map((card) => this.boardCard(card)).join("")}</div>`;
+      return `<div class="col"><div class="row"><h3>${PHASE_NAMES[phase]}</h3><span class="note">${cards.length}</span></div>${cards.map((card) => this.boardCard(card, current)).join("")}</div>`;
     }).join("");
     const invalid = overview.cards.filter((card) => !card.position);
     const broken =
@@ -507,12 +550,14 @@ ${commands}
         : `<p class="warn">Malformed state on ${invalid.map((card) => `#${card.issue}`).join(", ")}.</p>`;
     return `<section aria-labelledby="board">
 <div class="head"><h2 id="board">Delivery board</h2><span class="muted">${overview.cards.length} open issue${overview.cards.length === 1 ? "" : "s"} with AIR state</span></div>
-${broken}<div class="scroll"><div class="board">${columns}</div></div></section>`;
+${current ? "" : `<p class="warn">${inventoryNote(overview.runs.at)}</p>`}${broken}<div class="scroll"><div class="board">${columns}</div></div></section>`;
   }
 
-  private boardCard(card: DeliveryCard): string {
+  private boardCard(card: DeliveryCard, current: boolean): string {
     const extras = [
-      card.agentRunning ? '<span class="note ok">Agent running</span>' : "",
+      current && card.agentRunning
+        ? '<span class="note ok">Agent running</span>'
+        : "",
       card.launchQueued ? '<span class="note">Agent launch queued</span>' : "",
     ].join("");
     return `<a class="card" href="${issuePath(card.issue)}">
@@ -655,22 +700,24 @@ ${this.flowBar(flow.totals())}
 <p class="note">From signed state anchors that count; anchors that do not count are ignored.</p></section>`;
   }
 
-  private agentStats(overview: DeliveryOverview): string {
+  private agentStats(overview: DeliveryOverview, current: boolean): string {
     const running = overview.runs.runs.filter((run) => run.running).length;
     const denied = overview.audit.recent.filter(
       ({ event }) => !event.allowed,
     ).length;
-    const stat = (label: string, value: number, note: string) =>
+    const stat = (label: string, value: number | string, note: string) =>
       `<div class="card stat"><span class="muted">${label}</span><b>${value}</b><span class="note">${note}</span></div>`;
     return `<section aria-label="Summary" class="stats">
-${stat("Running agents", running, overview.runs.at ? `as of ${escapeHtml(overview.runs.at)}` : "launcher has not reported yet")}
+${stat("Running agents", current ? running : "—", current ? `as of ${escapeHtml(overview.runs.at)}` : inventoryNote(overview.runs.at))}
 ${stat("Queued launches", overview.queued.length, "waiting for a free slot or for a run to end")}
 ${stat("Failed launches", overview.failed.length, "kept for inspection, never retried")}
 ${stat("Recent denials", denied, `in the last ${overview.audit.recent.length} audit events`)}
 </section>`;
   }
 
-  private agentRuns(overview: DeliveryOverview): string {
+  private agentRuns(overview: DeliveryOverview, current: boolean): string {
+    if (!current)
+      return `<section aria-labelledby="runs" class="card"><h2 id="runs">Agent runs</h2><p class="warn">${inventoryNote(overview.runs.at)}</p></section>`;
     const runs = overview.runs.runs;
     const rows = runs
       .map(
@@ -678,7 +725,7 @@ ${stat("Recent denials", denied, `in the last ${overview.audit.recent.length} au
 <td><a href="${escapeHtml(this.options.issueUrl(run.issue))}" rel="noreferrer">#${run.issue}</a></td>
 <td>${escapeHtml(run.phase ?? "—")}</td>
 <td><span class="chip ${run.running ? "working" : ""}">${escapeHtml(run.status || (run.running ? "running" : "stopped"))}</span></td>
-<td><code>docker exec -it ${escapeHtml(run.name)} tmux attach -t agent</code></td>
+<td>${attach(run) || "—"}</td>
 </tr>`,
       )
       .join("");
@@ -699,7 +746,7 @@ ${stat("Recent denials", denied, `in the last ${overview.audit.recent.length} au
     const failed = overview.failed
       .map(
         (failure) =>
-          `<li><code>${escapeHtml(failure.id)}</code> <span class="warn">${escapeHtml(failure.error || "unknown error")}</span></li>`,
+          `<li><code>${escapeHtml(failure.id)}</code> <span class="warn">Launch failed; inspect via the local operator workflow.</span></li>`,
       )
       .join("");
     return `<section aria-labelledby="queue" class="card"><h2 id="queue">Launch queue</h2>

@@ -306,10 +306,11 @@ export class DeliveryJudge {
       return decision.trusted
         ? { trust: CardTrust.Trusted, trustDetail: null }
         : { trust: CardTrust.Untrusted, trustDetail: decision.detail };
-    } catch (error) {
+    } catch {
       return {
         trust: CardTrust.Untrusted,
-        trustDetail: `Could not verify: ${String(error)}`,
+        trustDetail:
+          "Could not verify state. Check trusted-source connectivity.",
       };
     }
   }

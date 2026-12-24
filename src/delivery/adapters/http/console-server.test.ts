@@ -76,6 +76,7 @@ const DETAIL: DeliveryDetail = {
   ignoredRecords: 0,
   reports: [],
   runs: [],
+  runsAt: null,
   flow: DeliveryFlow.of([], 0),
 };
 
@@ -162,7 +163,16 @@ describe("ConsoleRequestHandler", () => {
       throw new Error("rate limited");
     }).handle(get("/issues/41"));
     assert.equal(result.status, HttpStatus.ServiceUnavailable);
-    assert.match(result.body, /rate limited/);
+    assert.match(result.body, /Could not read AIR state/);
+    assert.doesNotMatch(result.body, /rate limited/);
+  });
+
+  it("preserves a 503 even when the issue is missing", async () => {
+    const result = await handler(async () => {
+      throw new Error("sensitive backend error");
+    }).handle(get("/issues/7"));
+    assert.equal(result.status, HttpStatus.ServiceUnavailable);
+    assert.doesNotMatch(result.body, /sensitive backend error/);
   });
 
   it("answers unknown paths with 404", async () => {
@@ -175,7 +185,8 @@ describe("ConsoleRequestHandler", () => {
       throw new Error("token expired");
     }).handle(get("/"));
     assert.equal(result.status, HttpStatus.ServiceUnavailable);
-    assert.match(result.body, /token expired/);
+    assert.match(result.body, /Could not read AIR state/);
+    assert.doesNotMatch(result.body, /token expired/);
   });
 });
 

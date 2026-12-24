@@ -213,9 +213,10 @@ describe("ConsolePage.agents", () => {
     );
   });
 
-  it("shows failed launches escaped", () => {
+  it("shows failed launch identifiers without raw errors", () => {
     assert.match(html, /33-review.json.failed/);
-    assert.match(html, /no such service: &lt;agent&gt;/);
+    assert.match(html, /Launch failed; inspect/);
+    assert.doesNotMatch(html, /no such service/);
   });
 
   it("shows the audit chain and denials", () => {
@@ -255,10 +256,10 @@ describe("ConsolePage.agents", () => {
 });
 
 describe("ConsolePage.failure", () => {
-  it("shows the error escaped", () => {
-    const html = page.failure("GitHub said <no>");
+  it("shows a generic operator-safe error", () => {
+    const html = page.failure();
     assert.match(html, /role="alert"/);
-    assert.match(html, /GitHub said &lt;no&gt;/);
+    assert.match(html, /Check the AIR runtime/);
   });
 });
 
@@ -303,6 +304,7 @@ const detail: DeliveryDetail = {
       facts: { pullRequest: 88, artifact: "<dist>" },
     },
   ],
+  runsAt: "2026-11-19T11:30:00.000Z",
   runs: [
     {
       name: "air-agent-41-build-x",
@@ -529,5 +531,69 @@ describe("ConsolePage flow metrics", () => {
     );
 
     assert.match(html, /No counted, timed state anchor yet/);
+  });
+});
+
+describe("ConsolePage runtime freshness", () => {
+  it("distinguishes a fresh empty inventory from missing, stale or future data", () => {
+    const empty = overview({ runs: { at: READ_AT.toISOString(), runs: [] } });
+    assert.match(page.agents(empty, READ_AT), /0 agents running/);
+    assert.match(page.agents(empty, READ_AT), /No agent containers/);
+    for (const at of [
+      null,
+      "invalid",
+      "2026-11-19T11:29:04Z",
+      "2026-11-19T11:30:06Z",
+    ]) {
+      const input = overview({ runs: { ...overview().runs, at } });
+      const agents = page.agents(input, READ_AT);
+      const board = page.board(input, READ_AT);
+      assert.match(agents, /Runtime status unknown/);
+      assert.doesNotMatch(
+        agents,
+        /[0-9]+ agents? running|docker exec|No agent containers/,
+      );
+      assert.match(board, /Runtime status unknown/);
+      assert.doesNotMatch(board, /Agent running/);
+    }
+  });
+
+  it("accepts exactly one minute and checks freshness at request time", () => {
+    assert.match(
+      page.board(overview(), READ_AT, new Date("2026-11-19T11:31:00Z")),
+      /1 agent running/,
+    );
+    assert.match(
+      page.board(overview(), READ_AT, new Date("2026-11-19T11:31:00.001Z")),
+      /Runtime status unknown/,
+    );
+  });
+
+  it("uses the issue inventory timestamp instead of the overview timestamp", () => {
+    const input = {
+      ...detail,
+      runsAt: null,
+      card: card({ agentRunning: true }),
+    };
+    const html = page.issue(input, overview(), READ_AT);
+    assert.match(html, /Runtime status unknown/);
+    assert.doesNotMatch(
+      html,
+      /docker exec|The agent is working|No agent containers for this issue/,
+    );
+  });
+
+  it("never offers an attach command for stopped or unsafe container names", () => {
+    const run = overview().runs.runs[0]!;
+    const input = overview({
+      runs: {
+        at: READ_AT.toISOString(),
+        runs: [
+          { ...run, name: "bad; command" },
+          { ...run, running: false },
+        ],
+      },
+    });
+    assert.doesNotMatch(page.agents(input, READ_AT), /docker exec/);
   });
 });
