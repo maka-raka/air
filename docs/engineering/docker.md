@@ -4,6 +4,21 @@ AIR's poller and each agent run can live in their own container ([ADR-0011](../a
 
 Do [Adopting AIR](install.md) steps 1–3 and [Repository Hardening](security-hardening.md) first. The target project must have AIR in its `package-lock.json`: the agent container runs the AIR version the project pins.
 
+## Architecture compatibility and distribution
+
+The Docker images CI workflow builds the poller and agent on native Linux
+AMD64 and ARM64 runners, rather than assuming an emulated build proves runtime
+compatibility. The existing AMD64 checks stay in place. ARM64 additionally
+checks image architecture, non-root execution, tool startup, egress profiles
+and isolated broker sockets with synthetic credentials. Both jobs must pass
+before the existing release gate can consider that commit tested.
+
+This is the build/verification prerequisite for #194. It does **not** publish
+images to GHCR or establish Docker Desktop host acceptance (#195). Client
+projects still use the current reviewed runtime setup until a separate
+distribution change provides attested digest-pinned images and a managed
+manifest. Do not use unverified image tags as a substitute.
+
 ## 1. Environment files
 
 Create three files next to `compose.yaml` from the templates in `docker/env/`. They are git-ignored.
