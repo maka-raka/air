@@ -24,6 +24,8 @@ compose=(docker compose --env-file /dev/null -p "$project" -f "$here/volume-sock
 cleanup() {
   code=$?
   trap - EXIT
+  # Synthetic inputs only, so broker output is safe to show.
+  if [[ "$code" != 0 ]]; then "${compose[@]}" logs --no-color push command >&2 || true; fi
   "${compose[@]}" --profile agent down --volumes --timeout 10 >/dev/null 2>&1 || code=1
   rm -rf "$secrets"
   if [[ "$code" != 0 ]]; then echo "FAIL: volume-socket spike" >&2; else echo "PASS: volume-socket spike and cleanup"; fi
