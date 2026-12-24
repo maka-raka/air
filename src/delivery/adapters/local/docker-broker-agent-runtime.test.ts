@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, mkdtemp, rm } from "node:fs/promises";
+import { chmod, mkdtemp, realpath, rm } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -201,7 +201,9 @@ describe("DockerBrokerAgentRuntime", () => {
   });
 
   it("requires actual private reachable Unix sockets", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "air-broker-agent-"));
+    const directory = await realpath(
+      await mkdtemp(join(tmpdir(), "air-broker-agent-")),
+    );
     const paths = [join(directory, "push"), join(directory, "command")];
     const identities = [
       { kind: "push", repositoryId: 42 },

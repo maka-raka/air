@@ -19,6 +19,8 @@ const Timeout = 3000;
 const Limit = 8192;
 const Private = 0o600;
 const NoBody = "0";
+const Missing = "ENOENT";
+const Unestablished = "Cannot establish private runtime control";
 const Unavailable =
   "Managed ownership present; live control unavailable. Reconcile manually.";
 
@@ -36,6 +38,7 @@ export class RuntimeControlChannel {
   }
 
   async open(control: RuntimeControl): Promise<void> {
+    await this.requireAbsentEndpoint();
     const server = createServer((req, res) => this.handle(control, req, res));
     server.setTimeout(Timeout, (connection) => connection.destroy());
     server.headersTimeout = Timeout;
@@ -53,8 +56,20 @@ export class RuntimeControlChannel {
       await this.verifySocket();
     } catch {
       await this.close();
-      throw new Error("Cannot establish private runtime control");
+      throw new Error(Unestablished);
     }
+  }
+
+  // macOS binds through a dangling symlink and close() then unlinks the
+  // link, so any existing entry is refused before listening.
+  private async requireAbsentEndpoint(): Promise<void> {
+    try {
+      await lstat(this.socket);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === Missing) return;
+      throw new Error(Unestablished);
+    }
+    throw new Error(Unestablished);
   }
 
   async close(): Promise<void> {

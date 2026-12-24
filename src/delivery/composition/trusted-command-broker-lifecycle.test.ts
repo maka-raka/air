@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, lstat, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -10,7 +10,7 @@ import { TrustedCommandBrokerLifecycle } from "./trusted-command-broker-lifecycl
 
 describe("TrustedCommandBrokerLifecycle", () => {
   it("starts and stops a private issue-scoped broker", async (t) => {
-    const root = await mkdtemp(join(tmpdir(), "air-broker-"));
+    const root = await realpath(await mkdtemp(join(tmpdir(), "air-broker-")));
     t.after(() => rm(root, { recursive: true, force: true }));
     const calls: unknown[] = [];
     const manager = new TrustedCommandBrokerLifecycle(
@@ -46,7 +46,7 @@ describe("TrustedCommandBrokerLifecycle", () => {
   });
 
   it("refuses existing directories and does not adopt them", async (t) => {
-    const root = await mkdtemp(join(tmpdir(), "air-broker-"));
+    const root = await realpath(await mkdtemp(join(tmpdir(), "air-broker-")));
     t.after(() => rm(root, { recursive: true, force: true }));
     await mkdir(join(root, "issue-7"), { mode: 0o700 });
     const manager = new TrustedCommandBrokerLifecycle(root, 42, async () =>
@@ -58,7 +58,7 @@ describe("TrustedCommandBrokerLifecycle", () => {
   });
 
   it("refuses unsafe roots before creating an issue directory", async (t) => {
-    const root = await mkdtemp(join(tmpdir(), "air-broker-"));
+    const root = await realpath(await mkdtemp(join(tmpdir(), "air-broker-")));
     t.after(() => rm(root, { recursive: true, force: true }));
     await chmod(root, 0o755);
     const manager = new TrustedCommandBrokerLifecycle(root, 42, async () =>
@@ -69,7 +69,7 @@ describe("TrustedCommandBrokerLifecycle", () => {
   });
 
   it("rejects concurrent provisioning of the same issue", async (t) => {
-    const root = await mkdtemp(join(tmpdir(), "air-broker-"));
+    const root = await realpath(await mkdtemp(join(tmpdir(), "air-broker-")));
     t.after(() => rm(root, { recursive: true, force: true }));
     const manager = new TrustedCommandBrokerLifecycle(root, 42, async () =>
       assert.fail("unexpected command"),

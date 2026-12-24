@@ -1,5 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, readFile, writeFile, symlink } from "node:fs/promises";
+import {
+  mkdtemp,
+  realpath,
+  rm,
+  readFile,
+  writeFile,
+  symlink,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
@@ -10,7 +17,7 @@ import {
 import { SignedBranchCheckpoint } from "./signed-branch-checkpoint.js";
 
 it("persists signed state, refuses tampering, wrong repository/baseline and symbolic files", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "air-integrity-"));
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "air-integrity-")));
   try {
     const file = join(dir, "checkpoint");
     const signer = Ed25519RecordSigner.fromBase64(
