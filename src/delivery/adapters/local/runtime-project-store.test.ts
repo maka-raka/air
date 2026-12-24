@@ -130,3 +130,21 @@ test("concurrent setup creates only one lock without replacing it", async () => 
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("planning checks an existing lock without creating or changing it", async () => {
+  const root = await mkdtemp(join(tmpdir(), "air-setup-"));
+  try {
+    const store = await fixture(root);
+    const project = await store.identify();
+    const lock = { schemaVersion: 1 as const, project, release };
+    await assert.rejects(store.requireMatching(lock));
+    await store.save(lock);
+    await store.requireMatching(lock);
+    const path = join(root, ".air", "runtime.json");
+    await writeFile(path, "modified");
+    await assert.rejects(store.requireMatching(lock), /no files overwritten/);
+    assert.equal(await readFile(path, "utf8"), "modified");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

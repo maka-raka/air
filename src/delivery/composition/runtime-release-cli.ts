@@ -1,5 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { LocalRuntimeProjectStore } from "../adapters/local/runtime-project-store.js";
+import { BrokerComposePlan } from "../adapters/local/broker-compose-plan.js";
+import { PlanRuntime } from "../application/plan-runtime.js";
 import { SetupRuntime } from "../application/setup-runtime.js";
 import { RuntimeAttestation } from "../adapters/local/runtime-attestation.js";
 import { VerifyRuntimeRelease } from "../application/verify-runtime-release.js";
@@ -50,4 +52,22 @@ export async function setupRuntime(args: readonly string[]): Promise<string> {
     new LocalRuntimeProjectStore(process.cwd()),
   ).run(path, await installedVersion(), commit);
   return `Runtime lock ${result}: .air/runtime.json\nNo credentials written or containers started. Host preflight still required.`;
+}
+
+const Plan = "plan";
+const PlanUsage =
+  "Usage: air docker plan <manifest-file> <approved-commit-sha>";
+
+export async function dockerRuntimeCommand(
+  args: readonly string[],
+): Promise<string> {
+  if (args[0] !== Plan) return verifyRuntimeRelease(args);
+  const [, path, commit, ...rest] = args;
+  if (!path || !commit) throw new Error(PlanUsage);
+  if (rest.length > 0) throw new Error(PlanUsage);
+  const lock = await new PlanRuntime(
+    releaseVerifier(),
+    new LocalRuntimeProjectStore(process.cwd()),
+  ).run(path, await installedVersion(), commit);
+  return new BrokerComposePlan().render(lock);
 }

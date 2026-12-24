@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { setupRuntime, verifyRuntimeRelease } from "./runtime-release-cli.js";
+import {
+  dockerRuntimeCommand,
+  setupRuntime,
+  verifyRuntimeRelease,
+} from "./runtime-release-cli.js";
 
 test("rejects missing or unexpected arguments before reading configuration", async () => {
   for (const args of [
@@ -20,5 +24,15 @@ test("rejects missing or unexpected arguments before reading configuration", asy
 test("setup refuses malformed arguments before reading configuration", async () => {
   for (const args of [[], ["manifest"], ["manifest", "sha", "extra"]]) {
     await assert.rejects(setupRuntime(args), /Usage: air setup/);
+  }
+});
+
+test("plan rejects incorrect arguments before verifying", async () => {
+  for (const args of [
+    ["plan"],
+    ["plan", "manifest"],
+    ["plan", "manifest", "sha", "extra"],
+  ]) {
+    await assert.rejects(dockerRuntimeCommand(args), /Usage: air docker plan/);
   }
 });
