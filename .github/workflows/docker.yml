@@ -36,11 +36,23 @@ jobs:
           docker compose config --quiet
           docker compose --profile agent config --quiet
 
+      - name: Require native AMD64 Docker
+        run: |
+          test "$(uname -m)" = x86_64
+          test "$(docker version --format '{{.Server.Arch}}')" = amd64
+
       - name: Build poller image
-        run: docker build --pull -t air:ci .
+        run: docker build --pull --platform linux/amd64 -t air:ci .
 
       - name: Build agent image
-        run: docker build --pull -t air-agent:ci docker/agent
+        run: docker build --pull --platform linux/amd64 -t air-agent:ci docker/agent
+
+      - name: Verify AMD64 images
+        run: |
+          for image in air:ci air-agent:ci; do
+            test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")" = linux/amd64
+            test "$(docker run --rm --network none --entrypoint node "$image" -p 'process.arch')" = x64
+          done
 
       - name: Host acceptance shell contract tests
         run: bash docker/egress/host-acceptance.test.sh
@@ -221,3 +233,68 @@ jobs:
             git commit -qam pin
             if air-check-branch main pin; then exit 1; fi
           '
+
+  images-arm64:
+    name: Build and smoke-test images (ARM64)
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Require native ARM64 Docker
+        run: |
+          test "$(uname -m)" = aarch64
+          test "$(docker version --format '{{.Server.Arch}}')" = arm64
+
+      - name: Build poller image
+        run: docker build --pull --platform linux/arm64 -t air:ci .
+
+      - name: Build agent image
+        run: docker build --pull --platform linux/arm64 -t air-agent:ci docker/agent
+
+      - name: Verify ARM64 images run natively
+        run: |
+          for image in air:ci air-agent:ci; do
+            test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")" = linux/arm64
+            test "$(docker run --rm --network none --entrypoint node "$image" -p 'process.arch')" = arm64
+            test "$(docker run --rm --network none --entrypoint id "$image" -u)" != 0
+          done
+          docker run --rm --network none --entrypoint node air:ci \
+            /opt/air/dist/src/delivery/composition/agent-cli.js keygen >/dev/null
+          docker run --rm --network none --entrypoint claude air-agent:ci --version
+          docker run --rm --network none --entrypoint sh air-agent:ci -c 'git --version && gh --version && tmux -V'
+
+      - name: Validate Compose with fixture configuration
+        run: |
+          touch .env.air .env.air.poller .env.air.agent
+          docker compose config --quiet
+          docker compose --profile agent config --quiet
+
+      - name: Credential-free Docker host egress acceptance
+        run: |
+          bash docker/egress/host-acceptance.sh air:ci \
+            172.30.52.0/24 172.30.52.2 172.30.53.0/24 172.30.53.2
+
+      - name: Trusted broker socket is isolated from the agent
+        run: bash docker/broker/smoke.sh
+
+      - name: Broker-only agent rejects legacy credentials and missing sockets
+        run: |
+          set +e
+          out=$(docker run --rm --network none -e AIR_AGENT_AUTH_MODE=broker-only \
+            -e AIR_AGENT_TOKEN=fixture air-agent:ci 42 2>&1)
+          code=$?
+          set -e
+          test "$code" -ne 0
+          grep -q "broker-only mode forbids AIR_AGENT_TOKEN" <<<"$out"
+          set +e
+          missing=$(docker run --rm --network none -e AIR_AGENT_AUTH_MODE=broker-only \
+            -e AIR_AGENT_CHECKOUT_TOKEN=fixture -e AIR_PUSH_REPOSITORY_ID=42 \
+            -e AIR_AGENT_CHECKOUT_EXPIRES_AT="$(( $(date +%s) + 1800 ))" \
+            -e AIR_PUSH_SOCKET=/run/missing.sock -e AIR_AGENT_COMMAND_SOCKET=/run/command.sock \
+            air-agent:ci 42 2>&1)
+          code=$?
+          set -e
+          test "$code" -ne 0
+          grep -q "AIR_PUSH_SOCKET must be a Unix socket" <<<"$missing"
