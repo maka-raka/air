@@ -1,3 +1,4 @@
+import { DockerRuntimeInventory } from "../adapters/local/docker-runtime-inventory.js";
 import { CheckRuntimeStart } from "../application/check-runtime-start.js";
 import { ManagedBrokerSession } from "../adapters/local/managed-broker-session.js";
 import { RuntimeRoleEnvironments } from "../adapters/local/runtime-role-environments.js";
@@ -19,12 +20,15 @@ export async function checkRuntimeUp(args: readonly string[]): Promise<string> {
   await new CheckRuntimeStart(
     planRuntimeRelease,
     (dir, repository) => roles.read(dir, process.cwd(), repository),
-    (lock, settings) =>
-      host.checkBoth(lock, {
+    async (lock, settings) => {
+      const options = {
         ...settings,
         path: required(process.env, "PATH"),
         home: required(process.env, "HOME"),
-      }),
+      };
+      await host.checkBoth(lock, options);
+      await new DockerRuntimeInventory(options).requireEmpty();
+    },
   ).run(path, commit, directory);
-  return "Runtime preflight passed: release, local role configuration, images and agent egress. No services started; live repository identity, credentials, host acceptance and service health remain required.";
+  return "Runtime preflight passed: release, local role configuration, images, agent egress and empty scoped container inventory. No services started; live repository identity, credentials, host acceptance and service health remain required.";
 }
