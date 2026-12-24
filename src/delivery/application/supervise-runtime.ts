@@ -12,8 +12,8 @@ const Startup = [
   RuntimeRole.Push,
   RuntimeRole.Command,
   RuntimeRole.Ui,
-  RuntimeRole.Queue,
   RuntimeRole.Poller,
+  RuntimeRole.Queue,
 ] as const;
 
 export interface RuntimeService {
