@@ -14,6 +14,7 @@ on:
       - package-lock.json
       - tsconfig.json
       - .github/workflows/docker.yml
+      - .github/workflows/docker-distribution.yml
   push:
     branches: [main]
   workflow_dispatch:
@@ -53,6 +54,9 @@ jobs:
             test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")" = linux/amd64
             test "$(docker run --rm --network none --entrypoint node "$image" -p 'process.arch')" = x64
           done
+
+      - name: Docker distribution index contract tests
+        run: bash docker/distribution/verify-index.test.sh
 
       - name: Host acceptance shell contract tests
         run: bash docker/egress/host-acceptance.test.sh
