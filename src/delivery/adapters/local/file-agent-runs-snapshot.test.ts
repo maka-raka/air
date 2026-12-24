@@ -35,7 +35,7 @@ describe("FileAgentRunsSnapshot", () => {
     assert.deepEqual(await store.snapshot(), snapshot);
   });
 
-  it("drops malformed runs and survives a corrupt file", async () => {
+  it("rejects malformed inventory rather than presenting partial state", async () => {
     const path = await file();
     const store = new FileAgentRunsSnapshot(path);
     await store.publish({ at: null, runs: [] });
@@ -52,8 +52,15 @@ describe("FileAgentRunsSnapshot", () => {
     );
     assert.deepEqual(await store.snapshot(), {
       at: null,
-      runs: [{ name: "ok", issue: 2, phase: null, running: false, status: "" }],
+      runs: [],
     });
+    await writeFile(
+      path,
+      JSON.stringify({ at: "2026-11-19T10:00:00.000Z", runs: [{ issue: 2 }] }),
+    );
+    assert.deepEqual(await store.snapshot(), { at: null, runs: [] });
+    await writeFile(path, JSON.stringify({ at: "2026-11-19T10:00:00.000Z" }));
+    assert.deepEqual(await store.snapshot(), { at: null, runs: [] });
     await writeFile(path, "{");
     assert.deepEqual(await store.snapshot(), { at: null, runs: [] });
   });
