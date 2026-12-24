@@ -102,6 +102,7 @@ describe("trusted broker management transport", () => {
       entered = resolve;
     });
     const server = new TrustedCommandBrokerControlServer(root, 42, {
+      sealForDrain: () => assert.fail("unexpected seal"),
       ensure: async (issue) => {
         calls.push(issue);
         entered();
@@ -230,11 +231,79 @@ describe("trusted broker management transport", () => {
     }
   });
 
+  it("seals confirmed provisioning while retaining listeners for drain", async (t) => {
+    const base = await mkdtemp(join(tmpdir(), "air-seal-"));
+    t.after(() => rm(base, { recursive: true, force: true }));
+    const root = join(base, "cmd");
+    const control = join(base, "ctl");
+    await mkdir(root, { mode: 0o700 });
+    await mkdir(control, { mode: 0o700 });
+    const manager = new TrustedCommandBrokerLifecycle(root, 42, async () =>
+      assert.fail("unexpected command"),
+    );
+    const server = new TrustedCommandBrokerControlServer(control, 42, manager);
+    await server.start();
+    try {
+      const client = new CommandBrokerControlClient(control, 42);
+      await client.ensure(7, attempt);
+      await client.confirm(7, attempt);
+      assert.equal(
+        await send(server.socketPath, "/v2/seal/43"),
+        StatusCodes.FORBIDDEN,
+      );
+      assert.equal(
+        await send(server.socketPath, "/v2/seal/42", "POST", "body"),
+        StatusCodes.BAD_REQUEST,
+      );
+      await client.sealForDrain();
+      await client.sealForDrain();
+      await assert.rejects(client.ensure(8, attempt), /refused/);
+      await assert.rejects(client.beginReconciliation(attempt), /refused/);
+      await new BrokerSocketIdentityClient().verify(
+        join(root, "issue-7", "commands.sock"),
+        {
+          kind: BrokerKind.Command,
+          repositoryId: 42,
+          issue: 7,
+        },
+      );
+    } finally {
+      await server.stop();
+      await manager.stopAll();
+    }
+  });
+
+  it("sealing refuses pending launches and prevents further provisioning", async (t) => {
+    const base = await mkdtemp(join(tmpdir(), "air-seal-"));
+    t.after(() => rm(base, { recursive: true, force: true }));
+    const root = join(base, "cmd");
+    const control = join(base, "ctl");
+    await mkdir(root, { mode: 0o700 });
+    await mkdir(control, { mode: 0o700 });
+    const manager = new TrustedCommandBrokerLifecycle(root, 42, async () =>
+      assert.fail("unexpected command"),
+    );
+    const server = new TrustedCommandBrokerControlServer(control, 42, manager);
+    await server.start();
+    try {
+      const client = new CommandBrokerControlClient(control, 42);
+      await client.ensure(7, attempt);
+      await assert.rejects(client.sealForDrain(), /refused/);
+      await assert.rejects(client.ensure(8, attempt), /refused/);
+      await assert.rejects(client.confirm(7, attempt), /refused/);
+      assert.ok((await lstat(join(root, "issue-7"))).isDirectory());
+    } finally {
+      await server.stop();
+      await manager.stopAll();
+    }
+  });
+
   it("refuses nonprivate control directories", async (t) => {
     const root = await mkdtemp(join(tmpdir(), "air-control-"));
     t.after(() => rm(root, { recursive: true, force: true }));
     await chmod(root, 0o755);
     const server = new TrustedCommandBrokerControlServer(root, 42, {
+      sealForDrain: () => assert.fail("unexpected seal"),
       ensure: async () => assert.fail("no provisioning expected"),
       confirm: () => assert.fail("unexpected confirmation"),
       beginReconciliation: () => assert.fail("unexpected snapshot"),
