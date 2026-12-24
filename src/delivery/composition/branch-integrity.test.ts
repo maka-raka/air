@@ -11,12 +11,14 @@ import {
   Ed25519RecordSigner,
   generateRecordKeys,
 } from "../adapters/signature/record-signature.js";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 it("requires explicit lite settings; operator signs and consumers read the same checkpoint", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "air-integrity-compose-"));
+  const dir = await realpath(
+    await mkdtemp(join(tmpdir(), "air-integrity-compose-")),
+  );
   try {
     const baseline = "a".repeat(40);
     assert.equal(readIntegrityConfig({}, DeliveryMode.Standard), undefined);

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, lstat, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { request } from "node:http";
 import { StatusCodes } from "http-status-codes";
@@ -50,7 +50,7 @@ async function reconcile(
 
 describe("trusted broker management transport", () => {
   it("provisions a private issue listener and reuses it without adopting stale state", async (t) => {
-    const base = await mkdtemp(join(tmpdir(), "air-control-"));
+    const base = await realpath(await mkdtemp(join(tmpdir(), "air-control-")));
     t.after(() => rm(base, { recursive: true, force: true }));
     const root = join(base, "cmd");
     const control = join(base, "ctl");
@@ -90,7 +90,7 @@ describe("trusted broker management transport", () => {
   });
 
   it("rejects wrong methods, malformed paths, bodies and concurrent management requests", async (t) => {
-    const root = await mkdtemp(join(tmpdir(), "air-control-"));
+    const root = await realpath(await mkdtemp(join(tmpdir(), "air-control-")));
     t.after(() => rm(root, { recursive: true, force: true }));
     const calls: number[] = [];
     let release = () => {};
@@ -156,7 +156,7 @@ describe("trusted broker management transport", () => {
   });
 
   it("retires only confirmed absent brokers, preserving pending, uncertain and stale directories", async (t) => {
-    const base = await mkdtemp(join(tmpdir(), "air-control-"));
+    const base = await realpath(await mkdtemp(join(tmpdir(), "air-control-")));
     t.after(() => rm(base, { recursive: true, force: true }));
     const root = join(base, "cmd");
     const control = join(base, "ctl");
@@ -232,7 +232,7 @@ describe("trusted broker management transport", () => {
   });
 
   it("seals confirmed provisioning while retaining listeners for drain", async (t) => {
-    const base = await mkdtemp(join(tmpdir(), "air-seal-"));
+    const base = await realpath(await mkdtemp(join(tmpdir(), "air-seal-")));
     t.after(() => rm(base, { recursive: true, force: true }));
     const root = join(base, "cmd");
     const control = join(base, "ctl");
@@ -274,7 +274,7 @@ describe("trusted broker management transport", () => {
   });
 
   it("sealing refuses pending launches and prevents further provisioning", async (t) => {
-    const base = await mkdtemp(join(tmpdir(), "air-seal-"));
+    const base = await realpath(await mkdtemp(join(tmpdir(), "air-seal-")));
     t.after(() => rm(base, { recursive: true, force: true }));
     const root = join(base, "cmd");
     const control = join(base, "ctl");
@@ -299,7 +299,7 @@ describe("trusted broker management transport", () => {
   });
 
   it("refuses nonprivate control directories", async (t) => {
-    const root = await mkdtemp(join(tmpdir(), "air-control-"));
+    const root = await realpath(await mkdtemp(join(tmpdir(), "air-control-")));
     t.after(() => rm(root, { recursive: true, force: true }));
     await chmod(root, 0o755);
     const server = new TrustedCommandBrokerControlServer(root, 42, {

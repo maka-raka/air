@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
-import { chmod, mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
@@ -31,7 +31,9 @@ function environment(root: string) {
 async function withDirectories(
   run: (env: ReturnType<typeof environment>) => Promise<void>,
 ) {
-  const root = await mkdtemp(join(tmpdir(), "air-broker-config-"));
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), "air-broker-config-")),
+  );
   try {
     const env = environment(root);
     for (const path of [

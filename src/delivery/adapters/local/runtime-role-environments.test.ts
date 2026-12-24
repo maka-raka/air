@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {
   mkdtemp,
+  realpath,
   mkdir,
   rm,
   writeFile,
@@ -147,7 +148,7 @@ test("refuses credential mixing, identity mismatch, unsafe paths and non-local U
 });
 
 test("reads private files outside checkout and refuses weak permissions and symlinks", async () => {
-  const root = await mkdtemp(join(tmpdir(), "air-roles-"));
+  const root = await realpath(await mkdtemp(join(tmpdir(), "air-roles-")));
   try {
     const checkout = join(root, "checkout");
     const secrets = join(root, "secrets");

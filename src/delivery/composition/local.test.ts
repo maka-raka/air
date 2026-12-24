@@ -2,7 +2,14 @@ import { GitHubCheckEvidenceStore } from "../adapters/github/check-evidence-stor
 import { DeliveryMode } from "../domain/delivery-mode.js";
 import { StateAnchorMode } from "../domain/trust-policy.js";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  realpath,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { verifyAuditChain } from "../adapters/local/hash-chained-audit-log.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -28,7 +35,7 @@ const signedMarker = (record: unknown) => {
   return `<!-- air:record ${encoded} sig=${sig} -->`;
 };
 
-const stateDir = await mkdtemp(join(tmpdir(), "air-local-"));
+const stateDir = await realpath(await mkdtemp(join(tmpdir(), "air-local-")));
 after(() => rm(stateDir, { recursive: true, force: true }));
 
 /** Minimal in-memory GitHub REST API for one repository and one issue. */

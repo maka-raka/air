@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { chmod, lstat, mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  lstat,
+  mkdtemp,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,7 +21,9 @@ import { BrokerKind } from "../adapters/local/broker-identity-protocol.js";
 import { TrustedAgentCommandSocketServer } from "./trusted-agent-command-socket-server.js";
 
 async function withDirectory(run: (directory: string) => Promise<void>) {
-  const directory = await mkdtemp(join(tmpdir(), "air-agent-command-"));
+  const directory = await realpath(
+    await mkdtemp(join(tmpdir(), "air-agent-command-")),
+  );
   try {
     await run(directory);
   } finally {
