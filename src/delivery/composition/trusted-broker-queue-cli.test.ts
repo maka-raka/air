@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { readBrokerQueueConfig } from "./trusted-broker-queue-cli.js";
+import {
+  readBrokerQueueConfig,
+  readManagedQueueArgs,
+} from "./trusted-broker-queue-cli.js";
 
 const env = {
   AIR_BROKER_EGRESS_NETWORK: "air-egress",
@@ -59,4 +62,21 @@ describe("readBrokerQueueConfig", () => {
       for (const value of ["", "relative", "/srv/../queue"])
         assert.throws(() => readBrokerQueueConfig({ ...env, [name]: value }));
   });
+});
+
+it("requires explicit managed mode and full approved SHA", () => {
+  assert.equal(readManagedQueueArgs([]), null);
+  const commit = "a".repeat(40);
+  assert.deepEqual(
+    readManagedQueueArgs(["--managed", "manifest.json", commit]),
+    { manifest: "manifest.json", commit },
+  );
+  for (const args of [
+    ["--managed"],
+    ["--managed", "manifest.json", "main"],
+    ["--managed", "manifest.json", commit, "extra"],
+    ["manifest.json", commit],
+  ]) {
+    assert.throws(() => readManagedQueueArgs(args));
+  }
 });
