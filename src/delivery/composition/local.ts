@@ -191,6 +191,7 @@ export function readLocalConfig(
 export async function composeLocal(
   config: LocalConfig,
   request?: HttpRequest,
+  expectedRepositoryId?: number,
 ): Promise<GitHubCommentPoller> {
   const client = new GitHubRestClient({
     owner: config.owner,
@@ -200,6 +201,11 @@ export async function composeLocal(
   });
   const repository = new GitHubRepositoryHttpAdapter(client);
   const identity = await repository.identity();
+  if (
+    expectedRepositoryId !== undefined &&
+    identity.id !== expectedRepositoryId
+  )
+    throw new Error("Managed repository identity mismatch");
   const users = new GitHubUserHttpAdapter(client);
   const accounts = await resolveServiceAccounts(users, config.accounts);
   await assertTokenOwner(users, accounts.operator, "AIR_GITHUB_TOKEN");
@@ -387,7 +393,7 @@ async function main(): Promise<void> {
     if (rest.length > 0) throw new Error(LOCAL_USAGE);
     const config = readLocalConfig(process.env);
     if (config.demo) console.error(config.demo.banner());
-    const poller = await composeLocal(config);
+    const poller = await composeLocal(config, undefined, channel.repositoryId);
     console.log(
       `AIR local: polling ${config.owner}/${config.repo} every ${config.pollIntervalMs} ms (Ctrl+C to stop)`,
     );
