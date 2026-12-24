@@ -1,6 +1,8 @@
 import { realpath } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { isAbsolute, relative, resolve, sep } from "node:path";
+import { RuntimeControl } from "../application/runtime-control.js";
+import { RuntimeControlChannel } from "../adapters/local/runtime-control-channel.js";
 import { RunManagedRuntime } from "../application/run-managed-runtime.js";
 import { RuntimeRole } from "../application/supervise-runtime.js";
 import { FileRuntimeOwnership } from "../adapters/local/file-runtime-ownership.js";
@@ -108,8 +110,36 @@ export async function startRuntimePilot(
     commit,
     host,
   );
+  const ownership = new FileRuntimeOwnership(home, settings.repositoryId);
+  const controller = new AbortController();
+  const state = new RuntimeControl(() => controller.abort());
+  const stop = () => {
+    state.stopping();
+    controller.abort();
+  };
+  const channel = new RuntimeControlChannel(
+    ownership.controlPath(),
+    settings.repositoryId,
+    checkout,
+  );
   const managed = new RunManagedRuntime(
-    new FileRuntimeOwnership(home, settings.repositoryId),
+    {
+      acquire: async () => {
+        const lease = await ownership.acquire();
+        try {
+          await channel.open(state);
+        } catch {
+          await lease.release();
+          throw new Error("Private runtime control unavailable");
+        }
+        return {
+          release: async () => {
+            await channel.close();
+            await lease.release();
+          },
+        };
+      },
+    },
     {
       verify: async () => {
         const verified = await planRuntimeRelease(manifest, commit);
@@ -129,7 +159,7 @@ export async function startRuntimePilot(
     },
     {
       start: (role) => {
-        const service = factory.start(role);
+        const service = state.track(role, factory.start(role));
         return {
           ready: service.ready.then(() => console.log(`AIR ${role}: ready`)),
           exited: service.exited,
@@ -141,7 +171,16 @@ export async function startRuntimePilot(
   console.log(
     "AIR private pilot: verifying admission; Ctrl+C requests graceful shutdown.",
   );
-  await managed.run(signal);
+  signal.addEventListener("abort", stop, { once: true });
+  if (signal.aborted) stop();
+  try {
+    await managed.run(controller.signal);
+  } finally {
+    // Failed/ambiguous shutdown retains ownership and surviving brokers,
+    // but must not advertise a live supervisor after run() returns.
+    signal.removeEventListener("abort", stop);
+    await channel.close();
+  }
   return "AIR pilot stopped cleanly; no containers or persistent state removed.";
 }
 
