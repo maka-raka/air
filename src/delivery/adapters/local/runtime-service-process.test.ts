@@ -40,7 +40,7 @@ test("rejects early exit without treating it as readiness", async () => {
   try {
     await assert.rejects(service.ready, /readiness unconfirmed/);
     await service.exited;
-    await service.stop();
+    await assert.rejects(service.stop(), /stop unconfirmed/);
   } finally {
     await rm(files.cwd, { recursive: true, force: true });
   }
@@ -56,7 +56,7 @@ test("unknown messages are not readiness; timeout permits graceful stop", async 
     ...files,
     args: [],
     env: {},
-    readyTimeoutMs: 200,
+    readyTimeoutMs: 1_000,
   });
   try {
     await assert.rejects(service.ready, /readiness unconfirmed/);
@@ -87,6 +87,36 @@ test("stop timeout does not force-kill a child", async () => {
     });
     await assert.rejects(service.stop(), /stop unconfirmed/);
     assert.equal(exited, false);
+    await service.exited;
+  } finally {
+    await rm(files.cwd, { recursive: true, force: true });
+  }
+});
+
+test("unexpected zero exit cannot establish graceful stop", async () => {
+  const files = await fixture(
+    'process.send("air-runtime-ready"); setTimeout(() => process.exit(0), 20);',
+  );
+  const service = new RuntimeServiceProcess({ ...files, args: [], env: {} });
+  try {
+    await service.ready;
+    await service.exited;
+    await assert.rejects(service.stop(), /stop unconfirmed/);
+  } finally {
+    await rm(files.cwd, { recursive: true, force: true });
+  }
+});
+
+test("failed termination handler cannot establish clean stop", async () => {
+  const files = await fixture(`
+    process.on("SIGTERM", () => process.exit(2));
+    process.send("air-runtime-ready");
+    setInterval(() => {}, 100);
+  `);
+  const service = new RuntimeServiceProcess({ ...files, args: [], env: {} });
+  try {
+    await service.ready;
+    await assert.rejects(service.stop(), /stop unconfirmed/);
     await service.exited;
   } finally {
     await rm(files.cwd, { recursive: true, force: true });
