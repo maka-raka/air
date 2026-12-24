@@ -30,6 +30,7 @@ export class TrustedCommandBrokerLifecycle {
   private readonly active = new Map<number, TrustedAgentCommandSocketServer>();
   private readonly busy = new Set<number>();
   private snapshot: string | null = null;
+  private sealed = false;
   private readonly evidence = new Map<
     number,
     Readonly<{ attempt: string; state: LaunchEvidence }>
@@ -50,6 +51,7 @@ export class TrustedCommandBrokerLifecycle {
 
   async start(issue: number): Promise<string> {
     await this.verifyIntegrity();
+    this.requireOpen();
     this.reserve(issue);
     try {
       if (this.active.has(issue)) throw new Error("Broker already active");
@@ -62,6 +64,7 @@ export class TrustedCommandBrokerLifecycle {
   async ensure(issue: number, attempt: string): Promise<string> {
     if (!validLaunchAttempt(attempt)) throw new Error("Invalid launch attempt");
     await this.verifyIntegrity();
+    this.requireOpen();
     this.reserve(issue);
     try {
       const server = this.active.get(issue);
@@ -94,6 +97,7 @@ export class TrustedCommandBrokerLifecycle {
 
   /** Only the trusted launcher may acknowledge a successful container start. */
   confirm(issue: number, attempt: string): void {
+    this.requireOpen();
     this.snapshot = null;
     if (!this.active.has(issue) || this.busy.has(issue))
       throw new Error("No stable broker to confirm");
@@ -105,6 +109,7 @@ export class TrustedCommandBrokerLifecycle {
   }
 
   beginReconciliation(snapshot: string): void {
+    this.requireOpen();
     if (!validLaunchAttempt(snapshot)) throw new Error("Invalid snapshot ID");
     if (this.busy.size > 0) throw new Error("Broker operation in progress");
     this.snapshot = snapshot;
@@ -116,6 +121,7 @@ export class TrustedCommandBrokerLifecycle {
     snapshot: string,
     retained: readonly number[],
   ): Promise<void> {
+    this.requireOpen();
     if (this.snapshot !== snapshot) throw new Error("Stale retention snapshot");
     this.snapshot = null;
     if (!retained.every(validId)) throw new Error("Invalid retention snapshot");
@@ -131,6 +137,22 @@ export class TrustedCommandBrokerLifecycle {
     );
     if (results.some((result) => result.status === Rejected))
       throw new Error("Command broker reconciliation incomplete");
+  }
+
+  /** Freeze provisioning only after every launch attempt is known. Existing
+   * issue listeners remain available while the supervisor checks inventory. */
+  sealForDrain(): void {
+    this.sealed = true;
+    if (this.busy.size !== 0 || this.snapshot !== null)
+      throw new Error("Broker operation or reconciliation unconfirmed");
+    const unresolved = [...this.active.keys()].some(
+      (issue) => this.evidence.get(issue)?.state !== LaunchEvidence.Confirmed,
+    );
+    if (unresolved) throw new Error("Broker launch evidence unconfirmed");
+  }
+
+  private requireOpen(): void {
+    if (this.sealed) throw new Error("Broker provisioning sealed");
   }
 
   /** Only after control ingress closes and the operator has quiesced agents. */
