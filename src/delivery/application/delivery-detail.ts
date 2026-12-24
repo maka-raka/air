@@ -56,6 +56,8 @@ export type DeliveryDetail = Readonly<{
   /** The newest trusted report of each phase, in phase order. */
   reports: readonly ReportRecord[];
   runs: readonly AgentRun[];
+  /** When this issue’s run inventory was observed. */
+  runsAt: string | null;
   /** Where the issue's time went, from its counted, signed anchors. */
   flow: DeliveryFlow;
 }>;
@@ -175,6 +177,7 @@ export class ReadDeliveryDetail {
       ignoredRecords: candidates.length - accepted.length,
       reports,
       runs,
+      runsAt: snapshot.at,
       flow: new DeliveryFlowReader(this.states, this.trust).open(
         entries,
         this.now(),
