@@ -247,9 +247,41 @@ The foreground command starts trusted host workers and isolated Docker agents.
 Ctrl+C requests graceful shutdown. Command provisioning is sealed before drain
 inventory is trusted; unresolved launch evidence prevents broker shutdown and
 ownership release. Inspect ambiguous state manually; never force-delete the
-lock. Detached start, status and down are not implemented. Do not invoke
-internal supervised workers manually or interpret automated tests as actual
-Docker Desktop acceptance.
+lock. Detached start is not implemented. Do not invoke internal supervised
+workers manually or interpret automated tests as actual Docker Desktop
+acceptance.
+
+### Manage a running private pilot
+
+From the same canonical target checkout, using the reviewed installed CLI
+and the same OS account, use the immutable repository ID already configured
+in the private role files (42 is an example):
+
+```sh
+air status 42
+air logs 42
+air down 42
+```
+
+These commands use only the private Unix control socket in the active
+ownership directory. It is not mounted into any agent or exposed on TCP.
+The request is bound to the repository ID and canonical checkout; another
+checkout cannot control that runtime. No credentials or role files are
+read by these three commands and no PID is trusted or signalled.
+
+Status reports tracked startup/readiness/exit observations, not continuous
+health or Docker inventory. Logs are the last 64 fixed lifecycle events
+from the active supervisor, not persisted history, child stdout/stderr
+or raw audit contents. Down acknowledges a cooperative stop request, not
+completion. The original foreground command is authoritative for confirmed
+drain and release of ownership. Repeated down requests to that supervisor
+do not escalate. No containers or persistent state are deleted.
+
+An existing ownership lock without a verified responsive socket means
+control is unavailable; reconcile manually. An absent lock does not certify
+that no containers remain. Do not delete a lock or socket as a recovery
+shortcut. Unsupported Unix socket paths or permissions fail closed, not
+back to PID signalling. Actual macOS/Docker Desktop acceptance remains #195.
 
 ## 1. Environment files
 
