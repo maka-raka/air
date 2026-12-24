@@ -9,6 +9,7 @@ const FileMode = 0o600;
 const WriteByOthers = 0o022;
 const Parent = "..";
 const Existing = "EEXIST";
+const Missing = "ENOENT";
 const Repository = /^[a-z0-9-]+\/[a-z0-9][a-z0-9_.-]*$/;
 const Layout = {
   State: "state",
@@ -37,8 +38,19 @@ function contains(directory: string, path: string): boolean {
 export class RuntimeRoleScaffold implements RuntimeRoleScaffoldPort {
   constructor(private readonly checkout: string) {}
 
-  async create(directory: string, repository: string): Promise<void> {
+  async checkFresh(directory: string): Promise<void> {
     await this.requireTarget(directory);
+    try {
+      await lstat(directory);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === Missing) return;
+      throw new Error("Cannot inspect role directory");
+    }
+    throw new Error("Role directory already exists; no files changed");
+  }
+
+  async create(directory: string, repository: string): Promise<void> {
+    await this.checkFresh(directory);
     if (!Repository.test(repository))
       throw new Error("Invalid repository hint");
     const files = Roles.map((role) => ({

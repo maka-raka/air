@@ -37,8 +37,17 @@ export class SetupRuntime {
     version: string,
     commit: string,
   ): Promise<SetupResult> {
+    return (await this.prepare(path, version, commit)).result;
+  }
+
+  async prepare(
+    path: string,
+    version: string,
+    commit: string,
+  ): Promise<Readonly<{ result: SetupResult; lock: RuntimeLock }>> {
     const project = await this.projects.identify();
     const release = await this.verifier.run(path, version, commit);
-    return this.projects.save({ schemaVersion: 1, project, release });
+    const lock: RuntimeLock = { schemaVersion: 1, project, release };
+    return { result: await this.projects.save(lock), lock };
   }
 }

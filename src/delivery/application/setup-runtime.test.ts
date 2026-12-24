@@ -50,3 +50,11 @@ test("failed verification does not touch runtime storage", async () => {
   );
   assert.deepEqual(store.writes, []);
 });
+
+test("prepare returns the same verified lock handed to project storage", async () => {
+  const store = new Store();
+  const setup = new SetupRuntime({ run: async () => release }, store);
+  const result = await setup.prepare("manifest", "1.2.3", commit);
+  assert.equal(result.result, SetupResult.Created);
+  assert.equal(result.lock, store.writes[0]);
+});
