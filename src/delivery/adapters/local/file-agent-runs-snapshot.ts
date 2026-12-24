@@ -22,21 +22,21 @@ function missing(error: unknown): boolean {
   return (error as NodeJS.ErrnoException)?.code === FILE_NOT_FOUND;
 }
 
-function text(value: unknown): string {
-  return typeof value === "string" ? value : "";
-}
-
 function parseRun(value: unknown): AgentRun | null {
   if (value === null || typeof value !== "object") return null;
   const run = value as Record<string, unknown>;
   if (!Number.isSafeInteger(run.issue) || Number(run.issue) < 1) return null;
-  const phase = text(run.phase);
+  if (typeof run.name !== "string" || !run.name) return null;
+  if (typeof run.running !== "boolean" || typeof run.status !== "string")
+    return null;
+  if (run.phase !== null && typeof run.phase !== "string") return null;
+  if (typeof run.phase === "string" && !PHASES.has(run.phase)) return null;
   return {
-    name: text(run.name),
+    name: run.name,
     issue: Number(run.issue),
-    phase: PHASES.has(phase) ? (phase as Phase) : null,
-    running: run.running === true,
-    status: text(run.status),
+    phase: run.phase as Phase | null,
+    running: run.running,
+    status: run.status,
   };
 }
 
@@ -49,12 +49,15 @@ function parseSnapshot(content: string): AgentRunsSnapshot {
   }
   if (value === null || typeof value !== "object") return EMPTY;
   const { at, runs } = value as Record<string, unknown>;
-  return {
-    at: typeof at === "string" ? at : null,
-    runs: Array.isArray(runs)
-      ? runs.map(parseRun).filter((run): run is AgentRun => run !== null)
-      : [],
-  };
+  if (typeof at !== "string" || !Array.isArray(runs)) return EMPTY;
+  const timestamp = Date.parse(at);
+  if (!Number.isFinite(timestamp)) return EMPTY;
+  if (new Date(timestamp).toISOString() !== at) return EMPTY;
+  const parsed = runs
+    .map(parseRun)
+    .filter((run): run is AgentRun => run !== null);
+  if (parsed.length !== runs.length) return EMPTY;
+  return { at, runs: parsed };
 }
 
 /**
