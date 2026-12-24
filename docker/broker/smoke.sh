@@ -3,9 +3,11 @@
 set -euo pipefail
 
 root="$(mktemp -d)"
+plan="$(mktemp)"
 cleanup() {
   docker rm -fv air-broker-ci air-command-ci air-broker-egress-ci-proxy >/dev/null 2>&1 || true
   docker network rm air-broker-egress-ci >/dev/null 2>&1 || true
+  rm -f "$plan"
   sudo rm -rf "$root"
 }
 trap cleanup EXIT
@@ -117,6 +119,27 @@ bash docker/egress/smoke.sh air-broker-egress-ci 172.30.42.2 air:ci agent
 export AIR_BROKER_EGRESS_NETWORK=air-broker-egress-ci
 export AIR_BROKER_EGRESS_PROXY=http://172.30.42.2:3128
 broker_compose=(docker compose --env-file /dev/null -f compose.broker-only.yaml)
+# Validate the generated digest-pinned preview on the native Compose engine.
+# No registry access or container start: the digest is purely synthetic.
+docker run --rm --network none --entrypoint node air:ci --input-type=module -e '
+  import { BrokerComposePlan } from "/opt/air/dist/src/delivery/adapters/local/broker-compose-plan.js";
+  const lock = {schemaVersion: 1, project: {name: "air-" + "a".repeat(24), repository: "fixture/project"},
+    release: {agent: "ghcr.io/maka-raka/air-agent@sha256:" + "b".repeat(64)}};
+  console.log(new BrokerComposePlan().render(lock));
+' > "$plan"
+managed=$(docker compose --env-file /dev/null -f "$plan" --profile broker-only config --format json)
+reference=$("${broker_compose[@]}" config --format json)
+jq -e --arg name "air-aaaaaaaaaaaaaaaaaaaaaaaa" --arg digest "ghcr.io/maka-raka/air-agent@sha256:$(printf 'b%.0s' {1..64})" '
+  .name == $name and
+  (.services | keys == ["broker-agent"]) and
+  (.services["broker-agent"] | .image == $digest and .pull_policy == "never" and
+    .profiles == ["broker-only"] and (has("build") | not))
+' <<<"$managed" >/dev/null
+# Aside from deliberate distribution/project differences, resolved service
+# and external network must match the existing reviewed broker-only topology.
+filter='{service: (.services["broker-agent"] | del(.build, .image, .profiles, .pull_policy)), networks: .networks}'
+test "$(jq -cS "$filter" <<<"$managed")" = "$(jq -cS "$filter" <<<"$reference")"
+
 "${broker_compose[@]}" run --rm --no-deps --entrypoint node broker-agent -e '
   const assert = require("node:assert/strict");
   const fs = require("node:fs");
