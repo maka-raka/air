@@ -198,7 +198,11 @@ describe("ReadDeliveryOverview", () => {
       failing: [3],
     });
     assert.equal(result.cards[0]?.trust, CardTrust.Untrusted);
-    assert.match(String(result.cards[0]?.trustDetail), /rate limited/);
+    assert.match(
+      String(result.cards[0]?.trustDetail),
+      /Could not verify state/,
+    );
+    assert.doesNotMatch(String(result.cards[0]?.trustDetail), /rate limited/);
   });
 
   it("marks malformed state invalid", async () => {
