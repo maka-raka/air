@@ -65,12 +65,7 @@ function within(root: string, path: string): boolean {
   return from !== Parent && !from.startsWith(Parent + sep);
 }
 
-/** Foreground only, from a reviewed installed artifact, never an agent checkout. */
-export async function startRuntimePilot(
-  args: readonly string[],
-  signal: AbortSignal,
-): Promise<string> {
-  const { path, commit, directory } = readPilotArgs(args);
+export async function readPilotHost() {
   const checkout = await realpath(process.cwd());
   const home = await realpath(userInfo().homedir);
   if ((await realpath(required(process.env, "HOME"))) !== home)
@@ -84,6 +79,16 @@ export async function startRuntimePilot(
         "Pilot requires a trusted absolute PATH outside target checkout",
       );
   }
+  return { checkout, home, path: hostPath };
+}
+
+/** Foreground only, from a reviewed installed artifact, never an agent checkout. */
+export async function startRuntimePilot(
+  args: readonly string[],
+  signal: AbortSignal,
+): Promise<string> {
+  const { path, commit, directory } = readPilotArgs(args);
+  const { checkout, home, path: hostPath } = await readPilotHost();
   const manifest = resolve(checkout, path);
   const lock = await planRuntimeRelease(manifest, commit);
   const snapshot = await new RuntimeRoleEnvironments().snapshot(
@@ -145,7 +150,7 @@ export async function startRuntimePilot(
   return "AIR pilot stopped cleanly; no containers or persistent state removed.";
 }
 
-async function verifyPilotPaths(
+export async function verifyPilotPaths(
   snapshot: Snapshot,
   checkout: string,
 ): Promise<void> {
