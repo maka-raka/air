@@ -1,18 +1,14 @@
 import { existsSync, writeFileSync } from "node:fs";
+import {
+  ContainedFlag,
+  ContainedPaths,
+} from "../adapters/local/runtime-contained.js";
 import { RuntimeSecretDirectory } from "../adapters/local/runtime-secret-directory.js";
 import { RuntimeReadyMessage } from "../adapters/local/runtime-service-process.js";
 import { RuntimeRole } from "../application/supervise-runtime.js";
 
+export { ContainedFlag, ContainedPaths };
 export const SupervisedFlag = "--supervised";
-export const ContainedFlag = "--contained";
-
-/** Where a contained role reports readiness and finds its credentials. The
- * marker is on the role's own tmpfs; its healthcheck tests for it. */
-export const ContainedPaths = {
-  ready: "/tmp/air-ready",
-  secrets: "/run/secrets",
-} as const;
-export type ContainedPaths = Readonly<{ ready: string; secrets: string }>;
 
 const PrivateFile = 0o600;
 const CreateOnly = "wx";
