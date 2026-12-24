@@ -90,12 +90,7 @@ export class LocalRuntimeProjectStore implements RuntimeProjectStore {
 
   async save(lock: RuntimeLock): Promise<SetupResult> {
     const root = await realpath(this.cwd);
-    const project = await this.identifyAt(root);
-    if (
-      project.name !== lock.project.name ||
-      project.repository !== lock.project.repository
-    )
-      throw new Error("Target checkout changed during setup");
+    await this.requireProject(root, lock);
     const directory = join(root, StateDirectory);
     await this.prepareDirectory(directory);
     const bytes = Buffer.from(`${JSON.stringify(lock, null, 2)}\n`);
@@ -117,12 +112,35 @@ export class LocalRuntimeProjectStore implements RuntimeProjectStore {
     }
   }
 
+  async requireMatching(lock: RuntimeLock): Promise<void> {
+    const root = await realpath(this.cwd);
+    await this.requireProject(root, lock);
+    const directory = join(root, StateDirectory);
+    await this.checkDirectory(directory);
+    const bytes = Buffer.from(`${JSON.stringify(lock, null, 2)}\n`);
+    if (bytes.length > MaxLockBytes) throw new Error("Runtime lock too large");
+    await this.compare(join(directory, LockFile), bytes);
+  }
+
+  private async requireProject(root: string, lock: RuntimeLock): Promise<void> {
+    const project = await this.identifyAt(root);
+    if (
+      project.name !== lock.project.name ||
+      project.repository !== lock.project.repository
+    )
+      throw new Error("Target checkout changed during setup or planning");
+  }
+
   private async prepareDirectory(path: string): Promise<void> {
     try {
       await mkdir(path, { mode: 0o700 });
     } catch (error) {
       if (!exists(error)) throw error;
     }
+    await this.checkDirectory(path);
+  }
+
+  private async checkDirectory(path: string): Promise<void> {
     const stat = await lstat(path);
     if (!stat.isDirectory() || stat.isSymbolicLink())
       throw new Error("AIR state path must be a real directory");
