@@ -140,6 +140,48 @@ host isolation, and health before starting any runtime. #203 tracks managed
 Compose, start/stop/status and upgrades; #195 tracks actual Docker Desktop host
 acceptance. The legacy Compose path is not a fallback for broker-only lite.
 
+### Preflight for one-command startup (lite)
+
+Before orchestration, use the read-only phase of the future `air up` command:
+
+```sh
+npx --no air up --check air-images.json "$COMMIT" /absolute/private/air-roles
+```
+
+Use a canonical operator-owned directory **outside** the target checkout,
+mode 0700, with five separate regular files, each mode 0600:
+`poller.env`, `push.env`, `command.env`, `queue.env`, and `ui.env`.
+Do not source these files together. The check parses them without changing
+the process environment or transferring their secrets to Docker. Unknown
+variables, including generic credentials and process injection variables,
+are refused. Configure every file with the same `AIR_REPOSITORY` and
+`AIR_MODE=lite`. Use the existing operator acceptance instructions to obtain
+appropriately scoped credentials and reviewed integrity evidence.
+
+Required role groups (in addition to repository and mode):
+
+| Role | Required configuration |
+| --- | --- |
+| poller | `AIR_GITHUB_TOKEN`, `AIR_OPERATOR_SIGNING_KEY`, operator/agent logins and public keys, approvers, `AIR_STATE_ANCHORS=require`, trusted baseline and checkpoint path, state/launch/audit paths, `AIR_AGENT_LAUNCH_PHASES` |
+| push | push read token, publisher App ID/installation/private key, `AIR_PUSH_REPOSITORY_ID`, operator public key, trusted baseline/checkpoint path, socket/ingress/quarantine/approval directories |
+| command | agent token/signing key, operator/agent logins and public keys, approvers, `AIR_STATE_ANCHORS=require`, trusted baseline/checkpoint, `AIR_AGENT_COMMAND_REPOSITORY_ID`, command/control roots, separate audit log |
+| queue | independent checkout App ID/installation/private key and repository ID, agent login, push socket host, command/control roots, launch directory, explicit local Docker socket, agent egress network/proxy, model credential |
+| ui | read-only UI token, operator/agent logins and public keys, poller state/launch/audit paths, `AIR_UI_HOST=127.0.0.1` |
+
+Variable names and optional settings are defined precisely by
+`RuntimeRoleEnvironments` in the local adapter. The check rejects role
+credential reuse, incompatible repository IDs, mismatched common settings,
+overlapping socket/queue roots, or a non-local UI binding. It also verifies
+the release, local runtime lock, both local image digests and the configured
+agent egress topology on the selected daemon. Pull approved image digests
+explicitly first; the check does not build, pull, start or stop services.
+
+A successful result is **not live admission**: service-specific parsing,
+remote repository and credential verification, registry-profile/sandbox and
+host acceptance, signed integrity verification, service readiness and
+quiescent shutdown still belong to the actual runtime. The bare
+`air up` command is deliberately refused until orchestration is reviewed.
+
 ## 1. Environment files
 
 Create three files next to `compose.yaml` from the templates in `docker/env/`. They are git-ignored.

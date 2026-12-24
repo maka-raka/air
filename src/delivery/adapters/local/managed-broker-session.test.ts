@@ -99,3 +99,27 @@ test("fails closed on origin mismatch, unsafe egress or missing local digest", a
     /not available by digest/,
   );
 });
+
+test("read-only preflight requires both verified images without materializing a plan", async () => {
+  const runtime = `ghcr.io/maka-raka/air@sha256:${"c".repeat(64)}`;
+  const candidate = { ...lock, release: { ...lock.release, runtime } };
+  const seen: string[] = [];
+  const check = new ManagedBrokerSession(
+    async (args) => {
+      const reference = args.at(-1)!;
+      seen.push(reference);
+      return JSON.stringify([reference]);
+    },
+    async () => {},
+  );
+  await check.checkBoth(candidate, base);
+  assert.deepEqual(seen, [image, runtime]);
+  const missing = new ManagedBrokerSession(
+    async (args) => JSON.stringify(args.at(-1) === image ? [image] : []),
+    async () => {},
+  );
+  await assert.rejects(
+    missing.checkBoth(candidate, base),
+    /not available by digest/,
+  );
+});
