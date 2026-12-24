@@ -65,9 +65,12 @@ export async function dockerRuntimeCommand(
   const [, path, commit, ...rest] = args;
   if (!path || !commit) throw new Error(PlanUsage);
   if (rest.length > 0) throw new Error(PlanUsage);
-  const lock = await new PlanRuntime(
+  return new BrokerComposePlan().render(await planRuntimeRelease(path, commit));
+}
+
+export async function planRuntimeRelease(path: string, commit: string) {
+  return new PlanRuntime(
     releaseVerifier(),
     new LocalRuntimeProjectStore(process.cwd()),
   ).run(path, await installedVersion(), commit);
-  return new BrokerComposePlan().render(lock);
 }

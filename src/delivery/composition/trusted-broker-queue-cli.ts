@@ -6,6 +6,8 @@ import {
   readBrokerAgentBaseConfig,
 } from "./trusted-broker-agent-cli.js";
 import { requireSeparateControlRoot } from "../adapters/local/command-broker-control.js";
+import { ManagedBrokerSession } from "../adapters/local/managed-broker-session.js";
+import { planRuntimeRelease } from "./runtime-release-cli.js";
 import { composeTrustedBrokerQueue } from "./trusted-broker-queue-runtime.js";
 
 export function readBrokerQueueConfig(env: Env) {
@@ -30,9 +32,40 @@ export function readBrokerQueueConfig(env: Env) {
   };
 }
 
+const Managed = "--managed";
+const ApprovedCommit = /^[0-9a-f]{40}$/;
+
+export function readManagedQueueArgs(args: readonly string[]) {
+  if (args.length === 0) return null;
+  const [flag, manifest, commit, ...rest] = args;
+  if (flag !== Managed || rest.length > 0)
+    throw new Error("Unexpected queue arguments");
+  if (!manifest || !commit)
+    throw new Error("Expected managed manifest and approved commit");
+  if (!ApprovedCommit.test(commit))
+    throw new Error("Expected approved full commit SHA");
+  return { manifest, commit };
+}
+
 async function main(): Promise<void> {
-  if (process.argv.length !== 2) throw new Error("Unexpected arguments");
+  const managed = readManagedQueueArgs(process.argv.slice(2));
   const config = readBrokerQueueConfig(process.env);
+  const session = managed
+    ? await new ManagedBrokerSession().open(
+        await planRuntimeRelease(managed.manifest, managed.commit),
+        config.docker,
+      )
+    : null;
+  try {
+    await runQueue(session ? { ...config, docker: session.docker } : config);
+  } finally {
+    await session?.close();
+  }
+}
+
+async function runQueue(
+  config: ReturnType<typeof readBrokerQueueConfig>,
+): Promise<void> {
   const dispatcher = composeTrustedBrokerQueue(config);
   const controller = new AbortController();
   process.once("SIGINT", () => controller.abort());

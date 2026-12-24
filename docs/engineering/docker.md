@@ -456,6 +456,45 @@ Start the command service before the queue launcher:
 node dist/src/delivery/composition/trusted-broker-queue-cli.js
 ```
 
+#### Managed release queue (opt-in)
+
+Once an approved release has both verified images published and the target
+checkout has a matching `.air/runtime.json`, the trusted operator can use the
+managed Compose path instead of a Compose file from the checkout. First
+complete the host acceptance runbook, configure the isolated egress network
+and separate trusted brokers as above, and explicitly pull the verified agent
+**by digest** printed by `air docker verify` on the selected local Docker
+daemon. Use an up-to-date authenticated `gh` CLI with read-only release and
+registry access in the trusted host account; do not supply GH_TOKEN or
+GITHUB_TOKEN to the checkout issuer.
+
+From the target root, using the independently reviewed pinned AIR package
+(not a package from an agent-controlled checkout), start the queue:
+
+```sh
+node node_modules/@air/delivery-core/dist/src/delivery/composition/trusted-broker-queue-cli.js \
+  --managed air-images.json "$COMMIT"
+```
+
+The explicit managed mode reverifies release provenance and the local lock,
+matches the configured target repository slug, verifies the isolated egress
+network and local registry digest on the configured daemon, then writes a
+private, temporary Compose snapshot from trusted code. It uses the lock's
+project name and `--pull never`; there is no build or automatic pull and no
+fallback to the checkout's Compose file on a managed failure. The existing
+per-issue broker identity, credential issuance, queue ownership and egress
+checks still run on dispatch/recovery. The snapshot contains no credentials
+and is removed when the queue exits normally; after a hard kill a stale
+temporary file may remain. It is not a security boundary against a malicious
+same-UID process.
+
+Do not run concurrent manual/managed queues for the same repository or
+reuse another project's socket, queue or egress network. Repository-ID scoped
+inventory is deliberately retained; the Compose project name alone does not
+authorize a separate queue for the same repository. The separate trusted
+services are still operator-managed, and this does not implement full
+`air up` or establish host acceptance.
+
 Under exclusive queue ownership, the launcher asks the owner-only
 `lifecycle.sock` for an issue listener before checking both broker identities
 and requesting a read-only checkout credential. The control request carries
