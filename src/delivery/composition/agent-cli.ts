@@ -78,6 +78,7 @@ import { runRuntimeUp } from "./runtime-up-cli.js";
 import { RuntimeAction } from "../application/runtime-control.js";
 import { runtimeControlCommand } from "./runtime-control-cli.js";
 import { dockerRuntimeCommand, setupRuntime } from "./runtime-release-cli.js";
+import { runRuntimeOnboard } from "./runtime-onboard-cli.js";
 import { AgentCommandSocketClient } from "../adapters/local/agent-command-socket-client.js";
 import type { AgentCommandReply } from "../adapters/local/agent-command-protocol.js";
 
@@ -104,6 +105,8 @@ export const AgentCliCommand = {
   Docker: "docker",
   /** Records a verified release candidate for this checkout. */
   Setup: "setup",
+  /** Guides private pilot preparation and read-only preflight. */
+  Onboard: "onboard",
   /** Read-only start preflight. */
   Up: "up",
   /** `air audit verify <file>`: checks an audit log's hash chain. */
@@ -152,6 +155,8 @@ export const USAGE = `Usage:
   air doctor --runtime <manifest-file> <approved-commit-sha> <role-env-directory>
   air docker verify <manifest-file> <approved-commit-sha>
   air docker plan <manifest-file> <approved-commit-sha>
+  air onboard <--prepare|--check> <manifest-file> <approved-commit-sha> <role-env-directory>
+  air setup --roles <absolute-new-role-directory>
   air setup <manifest-file> <approved-commit-sha>
   air up --check <manifest-file> <approved-commit-sha> <role-env-directory>
   air up --pilot <manifest-file> <approved-commit-sha> <role-env-directory> --host-accepted
@@ -776,6 +781,12 @@ async function main(): Promise<void> {
   }
   if (argv[0] === AgentCliCommand.Up) {
     console.log(await runRuntimeUp(argv.slice(1)));
+    return;
+  }
+  if (argv[0] === AgentCliCommand.Onboard) {
+    const result = await runRuntimeOnboard(argv.slice(1));
+    console.log(result.text);
+    process.exitCode = result.failed ? ExitCode.Error : ExitCode.Ok;
     return;
   }
   if (argv[0] === AgentCliCommand.Setup) {

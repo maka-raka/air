@@ -17,7 +17,7 @@ const Accounts = [
 ] as const;
 const Approval = ["AIR_APPROVER_LOGINS", "AIR_STATE_ANCHORS"] as const;
 const State = ["AIR_STATE_DIR", "AIR_LAUNCH_DIR", "AIR_AUDIT_LOG"] as const;
-const Roles = {
+export const RuntimeRoleSchema = {
   poller: {
     required: [
       ...Identity,
@@ -98,7 +98,7 @@ const Roles = {
     optional: ["AIR_UI_PORT", "AIR_UI_REFRESH_MS"],
   },
 } as const;
-type Role = keyof typeof Roles;
+type Role = keyof typeof RuntimeRoleSchema;
 type Vars = Readonly<Record<string, string>>;
 type Environments = Readonly<Record<Role, Vars>>;
 const MaxBytes = 64 * 1024;
@@ -136,12 +136,12 @@ function distinct(values: readonly string[], field: string): void {
 
 function validateRole(role: Role, env: Vars, repository: string): void {
   const allowed: ReadonlySet<string> = new Set([
-    ...Roles[role].required,
-    ...Roles[role].optional,
+    ...RuntimeRoleSchema[role].required,
+    ...RuntimeRoleSchema[role].optional,
   ]);
   if (Object.keys(env).some((key) => !allowed.has(key)))
     throw new Error(`Unexpected variable in ${role} environment`);
-  for (const key of Roles[role].required) value(env, key);
+  for (const key of RuntimeRoleSchema[role].required) value(env, key);
   same(value(env, "AIR_REPOSITORY").toLowerCase(), repository, "repository");
   same(value(env, "AIR_MODE"), Lite, "mode");
 }
@@ -149,7 +149,7 @@ function validateRole(role: Role, env: Vars, repository: string): void {
 /** Reads role environments without mutating process.env. */
 export class RuntimeRoleEnvironments {
   validate(envs: Environments, repository: string) {
-    for (const role of Object.keys(Roles) as Role[])
+    for (const role of Object.keys(RuntimeRoleSchema) as Role[])
       validateRole(role, envs[role], repository);
     const { poller, push, command, queue, ui } = envs;
     for (const field of Integrity) {
@@ -280,7 +280,7 @@ export class RuntimeRoleEnvironments {
       throw new Error("Role directory must be private (0700)");
     this.requireOwner(info.uid);
     const envs = {} as Record<Role, Vars>;
-    for (const role of Object.keys(Roles) as Role[])
+    for (const role of Object.keys(RuntimeRoleSchema) as Role[])
       envs[role] = await this.readRole(join(root, `${role}.env`), role);
     const settings = this.validate(envs, repository);
     return {
