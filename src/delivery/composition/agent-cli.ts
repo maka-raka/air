@@ -37,6 +37,7 @@ import {
   readLocalSettings,
   renderDoctor,
 } from "./doctor.js";
+import { runRuntimeDoctor, RuntimeDoctorFlag } from "./runtime-doctor-cli.js";
 import type { Phase } from "../domain/state-machine.js";
 import { GitHubDeliveryRecordStore } from "../adapters/github/delivery-record-store.js";
 import { TrustedDeliveryRecords } from "../application/delivery-record.js";
@@ -148,6 +149,7 @@ export const USAGE = `Usage:
   air init --demo <owner>/<repo>   (throwaway repository only; not production-safe)
   air templates [--check] [--force] [--lens <name,...|all>]
   air doctor [--strict]
+  air doctor --runtime <manifest-file> <approved-commit-sha> <role-env-directory>
   air docker verify <manifest-file> <approved-commit-sha>
   air docker plan <manifest-file> <approved-commit-sha>
   air setup <manifest-file> <approved-commit-sha>
@@ -782,6 +784,15 @@ async function main(): Promise<void> {
   }
   if (argv[0] === AgentCliCommand.Docker) {
     console.log(await dockerRuntimeCommand(argv.slice(1)));
+    return;
+  }
+  if (
+    argv[0] === AgentCliCommand.Doctor &&
+    argv.slice(1).includes(RuntimeDoctorFlag)
+  ) {
+    const result = await runRuntimeDoctor(argv.slice(1));
+    console.log(result.text);
+    process.exitCode = result.failed ? ExitCode.Error : ExitCode.Ok;
     return;
   }
   if (argv[0] === AgentCliCommand.Doctor) {
