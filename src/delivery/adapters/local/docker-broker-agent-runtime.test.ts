@@ -253,3 +253,27 @@ describe("broker network preflight", () => {
     await assert.rejects(runtime.start(7, checkout), /unsafe network/);
   });
 });
+
+it("uses a project-scoped managed plan and forbids implicit pulling", async () => {
+  const calls: Call[] = [];
+  const managedProject = `air-${"a".repeat(24)}`;
+  const runtime = new DockerBrokerAgentRuntime(
+    { ...options, managedProject },
+    async (args, env) => {
+      calls.push({ args, env });
+    },
+    verify,
+    () => now,
+    verify,
+  );
+  await runtime.start(7, checkout);
+  const args = calls[0].args;
+  assert.equal(args[args.indexOf("--project-name") + 1], managedProject);
+  assert.equal(args[args.indexOf("--pull") + 1], "never");
+  assert.ok(!args.includes("--build"));
+  assert.throws(
+    () =>
+      new DockerBrokerAgentRuntime({ ...options, managedProject: "untrusted" }),
+    /Invalid managed/,
+  );
+});
