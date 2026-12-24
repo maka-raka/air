@@ -51,6 +51,10 @@ jobs:
         run: |
           npm run build
           node --test dist/src/delivery/adapters/local/worktree-check-runner.test.js
+      - name: Managed runtime inventory on real Docker
+        env:
+          AIR_RUNTIME_INVENTORY_INTEGRATION: "1"
+        run: node --test dist/src/delivery/adapters/local/docker-runtime-inventory.integration.test.js
       - name: Remove test egress infrastructure
         if: always()
         run: |
