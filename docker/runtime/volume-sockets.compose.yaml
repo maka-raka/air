@@ -1,0 +1,146 @@
+# Spike for ADR-0018 (#231): trusted brokers in containers, sockets on named
+# volumes, agents with per-issue subpath mounts. Synthetic inputs only; every
+# container runs with --network none. Driven by volume-sockets-smoke.sh.
+x-hardened: &hardened
+  network_mode: none
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+
+volumes:
+  push-socket: {}
+  push-ingress: {}
+  push-quarantine: {}
+  push-approvals: {}
+  command-root: {}
+
+secrets:
+  push_read_token:
+    file: ${AIR_SPIKE_SECRETS:?}/push_read_token
+  push_app_key:
+    file: ${AIR_SPIKE_SECRETS:?}/push_app_key
+
+services:
+  # One-shot, trusted: gives each fresh volume to the runtime user with 0700.
+  volume-init:
+    <<: *hardened
+    image: ${AIR_RUNTIME_IMAGE:?}
+    pull_policy: never
+    user: "0:0"
+    cap_add: [CHOWN]
+    entrypoint:
+      - sh
+      - -c
+      - chmod 700 /v/* && chown 1000:1000 /v/*
+    volumes:
+      - push-socket:/v/push-socket
+      - push-ingress:/v/push-ingress
+      - push-quarantine:/v/push-quarantine
+      - push-approvals:/v/push-approvals
+      - command-root:/v/command-root
+
+  push:
+    <<: *hardened
+    image: ${AIR_RUNTIME_IMAGE:?}
+    pull_policy: never
+    depends_on:
+      volume-init: { condition: service_completed_successfully }
+    secrets:
+      - push_read_token
+      - push_app_key
+    environment:
+      AIR_REPOSITORY: fixture/project
+      AIR_PUSH_REPOSITORY_ID: "42"
+      AIR_GITHUB_APP_ID: "1"
+      AIR_GITHUB_APP_INSTALLATION_ID: "2"
+      AIR_OPERATOR_PUBLIC_KEY: ${AIR_SPIKE_OPERATOR_PUBLIC_KEY:?}
+      AIR_PUSH_SOCKET_DIR: /broker/socket
+      AIR_PUSH_INGRESS_DIR: /broker/ingress
+      AIR_PUSH_QUARANTINE_DIR: /broker/quarantine
+      AIR_PUSH_APPROVAL_DIR: /broker/approvals
+    # Secrets are files; the existing CLI reads them from its environment.
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        AIR_PUSH_READ_TOKEN="$$(cat /run/secrets/push_read_token)"
+        AIR_GITHUB_APP_PRIVATE_KEY_PEM="$$(cat /run/secrets/push_app_key)"
+        exec node /opt/air/dist/src/delivery/composition/trusted-broker-cli.js
+    volumes:
+      - push-socket:/broker/socket
+      - push-ingress:/broker/ingress
+      - push-quarantine:/broker/quarantine
+      - push-approvals:/broker/approvals
+    healthcheck: &identity-health
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          require("node:http").get({socketPath: process.argv[1], path: "/v1/identity"},
+          r => process.exit(r.statusCode === 200 ? 0 : 1)).on("error", () => process.exit(1))
+        - /broker/socket/push.sock
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+  # Fixture command broker: one issue-scoped listener per issue, as the
+  # lifecycle creates them (issue-<n>/commands.sock, directories 0700).
+  command:
+    <<: *hardened
+    image: ${AIR_RUNTIME_IMAGE:?}
+    pull_policy: never
+    depends_on:
+      volume-init: { condition: service_completed_successfully }
+    entrypoint:
+      - node
+      - --input-type=module
+      - -e
+      - |
+        import { mkdir } from "node:fs/promises";
+        import { TrustedAgentCommandSocketServer } from "/opt/air/dist/src/delivery/composition/trusted-agent-command-socket-server.js";
+        const servers = [];
+        for (const issue of [42, 43]) {
+          const dir = "/commands/issue-" + issue;
+          await mkdir(dir, { mode: 0o700 });
+          const server = new TrustedAgentCommandSocketServer(dir,
+            { execute: async () => ({ text: "fixture", exitCode: 0 }) },
+            { kind: "command", repositoryId: 42, issue });
+          await server.start();
+          servers.push(server);
+        }
+        process.once("SIGTERM", () => void Promise.all(servers.map((s) => s.stop())));
+    volumes:
+      - command-root:/commands
+    healthcheck:
+      <<: *identity-health
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          require("node:http").get({socketPath: process.argv[1], path: "/v1/identity"},
+          r => process.exit(r.statusCode === 200 ? 0 : 1)).on("error", () => process.exit(1))
+        - /commands/issue-43/commands.sock
+
+  agent:
+    <<: *hardened
+    image: ${AIR_AGENT_IMAGE:?}
+    pull_policy: never
+    profiles: [agent]
+    environment:
+      AIR_PUSH_SOCKET: /run/air-push.sock
+      AIR_AGENT_COMMAND_SOCKET: /run/air-command.sock
+      AIR_SPIKE_ISSUE: ${AIR_SPIKE_ISSUE:?}
+    volumes:
+      - type: volume
+        source: push-socket
+        target: /run/air-push.sock
+        read_only: true
+        volume: { subpath: push.sock }
+      - type: volume
+        source: command-root
+        target: /run/air-command.sock
+        read_only: true
+        volume: { subpath: "issue-${AIR_SPIKE_ISSUE:?}/commands.sock" }
