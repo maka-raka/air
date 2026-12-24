@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   dockerRuntimeCommand,
   setupRuntime,
+  readRoleSetupArgs,
   verifyRuntimeRelease,
 } from "./runtime-release-cli.js";
 
@@ -35,4 +36,19 @@ test("plan rejects incorrect arguments before verifying", async () => {
   ]) {
     await assert.rejects(dockerRuntimeCommand(args), /Usage: air docker plan/);
   }
+});
+
+test("role scaffold requires exactly one explicit, absolute, normalized new path", async () => {
+  for (const args of [
+    ["--roles"],
+    ["--roles", "relative"],
+    ["--roles", "/home/operator/../roles"],
+    ["--roles", "/roles", "--force"],
+    ["manifest", "--roles"],
+  ])
+    await assert.rejects(setupRuntime(args), /Usage: air setup --roles/);
+  assert.equal(
+    readRoleSetupArgs(["--roles", "/home/operator/air-roles"]),
+    "/home/operator/air-roles",
+  );
 });
