@@ -2,6 +2,26 @@
 
 Changes that affect projects using AIR. Versions follow semver; before 1.0 a minor version may break.
 
+## 0.5.0-rc.2 (2026-12-24)
+
+Release candidate for the project-local managed Docker runtime ([Running AIR in Docker](docs/engineering/docker.md)). It is published as a GitHub pre-release. After the release, a maintainer can publish its Docker images with the manual **Docker distribution** workflow; the managed commands below need the `air-images.json` that workflow attaches. Actual macOS Docker Desktop host acceptance is still open (#195).
+
+### Added
+
+- **Verified Docker images for a release.** The manual Docker distribution workflow publishes digest-pinned AIR runtime and agent images for `linux/amd64` and `linux/arm64` to GHCR, attests both indexes and attaches an attested `air-images.json` to the release. Both architectures are built and smoke-tested natively in CI before a commit counts as tested. `air docker verify <manifest> <commit>` checks the manifest and both image attestations against the installed version and an approved commit.
+- **A project-local runtime lock.** `air setup <manifest> <commit>` verifies the release and writes the non-secret `.air/runtime.json` in the target checkout: the release commit, image digests, origin hint and a Compose project name unique to the checkout. `air docker plan` prints the broker-only Compose plan it implies, for review only.
+- **Private role configuration.** `air setup --roles <dir>` creates the five role files (`poller`, `push`, `command`, `queue`, `ui`) and their private state directories outside the checkout. Credentials and IDs are left for the operator to fill in.
+- **Guided onboarding.** `air onboard --prepare` runs the release check, the lock and the role scaffold in one step; `air onboard --check` runs the read-only startup preflight afterwards.
+- **Managed runtime diagnostics.** `air doctor --runtime <manifest> <commit> <roles>` reports pass, fail or skipped for the host, release and lock, role files, trusted paths, images and egress, and scoped container inventory, each with a fix. `air up --check` runs the same preflight before startup. The existing `air doctor --strict` is unchanged.
+- **A managed private pilot.** `air up --pilot <manifest> <commit> <roles> --host-accepted` verifies each role's credentials and the private repository, takes an exclusive per-repository lock, and starts the push broker, command broker, console, poller and queue in order, each after the previous one reports ready. Agents run in isolated broker-only Docker containers. Ctrl+C stops intake first and waits for every agent container to exit; nothing is killed or removed, and ambiguous state keeps the lock for the operator. Bare `air up` is refused.
+- **Control from another terminal.** `air status`, `air logs` and `air down <repository-id>` talk to the running pilot over a private Unix socket in its ownership directory.
+- **Docker host egress acceptance.** A credential-free script checks both isolated egress profiles and cross-profile denial on the selected Docker host and records its platform and versions. Passing it alone does not make a host accepted.
+
+### Fixed
+
+- **The console no longer shows a stale or unreadable agent inventory as current.** A missing, malformed, future-dated or older-than-60-seconds snapshot is shown as unknown, without live badges or attach commands, and raw error text is replaced by fixed messages.
+- **Broker socket isolation is checked by behaviour across Compose versions**, not by one Compose version's JSON output.
+
 ## 0.5.0-rc.1 (2026-11-22)
 
 Release candidate for 0.5.0, for the [first live run](docs/engineering/first-run.md). It is published as a GitHub pre-release, so the latest release stays 0.4.0.
