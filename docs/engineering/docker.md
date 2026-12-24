@@ -108,6 +108,32 @@ until an explicit upgrade/rollback flow exists. Only use this on a trusted
 operator checkout; local file permissions do not defend against a malicious
 process running as the same host user.
 
+### Preview the managed broker-agent Compose plan
+
+After successful setup, inspect the generated standalone plan:
+
+```sh
+npx --no air docker plan air-images.json "$COMMIT"
+```
+
+The command repeats release verification, checks the existing lock byte for
+byte against the expected release and checkout, and prints JSON (Compose
+accepts JSON as a YAML subset). It never creates a missing lock, edits
+configuration, pulls images or runs containers. The preview contains the
+project name and digest-pinned agent image, no build stanza, an explicit
+broker-only profile, the existing isolated egress network reference and
+read-only individual broker socket mounts. The image pull policy is
+`never`: a future trusted startup must pull the independently verified
+digest before using it. Docker CI compares the resolved service against
+the existing broker-only Compose topology using synthetic inputs.
+
+Do not execute the preview directly or combine it with legacy Compose.
+It does not provision the egress network, trusted brokers or short-lived
+checkout credential, and has not verified live repository identity or
+host acceptance. The trusted launcher and future lifecycle command must
+perform those checks and consume a freshly generated plan rather than
+trust a caller-edited file.
+
 The lock is a **candidate configuration, not admission evidence**. Future
 startup must reverify release provenance, repository identity and configuration,
 host isolation, and health before starting any runtime. #203 tracks managed
