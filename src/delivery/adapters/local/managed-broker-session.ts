@@ -1,0 +1,91 @@
+import { execFile } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import type { RuntimeLock } from "../../application/setup-runtime.js";
+import { BrokerComposePlan } from "./broker-compose-plan.js";
+import type { BrokerAgentDockerOptions } from "./docker-broker-agent-runtime.js";
+import { requireInternalNetwork } from "./docker-egress-network.js";
+import { EgressProfile } from "./egress-connect-proxy.js";
+
+type Base = Omit<BrokerAgentDockerOptions, "commandSocket">;
+type Inspect = (args: string[], env: NodeJS.ProcessEnv) => Promise<string>;
+type CheckNetwork = (base: Base) => Promise<void>;
+const exec = promisify(execFile);
+const LocalTimeoutMs = 15_000;
+
+const inspect: Inspect = async (args, env) =>
+  (
+    await exec("docker", args, {
+      env,
+      timeout: LocalTimeoutMs,
+      maxBuffer: 64 * 1024,
+    })
+  ).stdout;
+
+const checkNetwork: CheckNetwork = async (base) => {
+  await requireInternalNetwork(
+    base,
+    { PATH: base.path, HOME: base.home },
+    EgressProfile.Agent,
+    ["--host", `unix://${base.dockerSocket}`],
+  );
+};
+
+/** A private Compose snapshot for one trusted queue process, not a credential store. */
+export class ManagedBrokerSession {
+  constructor(
+    private readonly readImage: Inspect = inspect,
+    private readonly checkEgress: CheckNetwork = checkNetwork,
+  ) {}
+
+  async open(
+    lock: RuntimeLock,
+    base: Base,
+  ): Promise<Readonly<{ docker: Base; close(): Promise<void> }>> {
+    if (base.repository.toLowerCase() !== lock.project.repository)
+      throw new Error(
+        "Runtime project origin differs from trusted repository configuration",
+      );
+    const plan = new BrokerComposePlan().render(lock);
+    await this.checkEgress(base);
+    await this.requireLocalImage(lock.release.agent, base);
+    const directory = await mkdtemp(join(tmpdir(), "air-managed-"));
+    try {
+      const composeFile = join(directory, "compose.json");
+      await writeFile(composeFile, plan, { flag: "wx", mode: 0o600 });
+      return {
+        docker: { ...base, composeFile, managedProject: lock.project.name },
+        close: () => rm(directory, { recursive: true, force: true }),
+      };
+    } catch (error) {
+      await rm(directory, { recursive: true, force: true });
+      throw error;
+    }
+  }
+
+  private async requireLocalImage(image: string, base: Base): Promise<void> {
+    try {
+      const raw = await this.readImage(
+        [
+          "--host",
+          `unix://${base.dockerSocket}`,
+          "image",
+          "inspect",
+          "--format",
+          "{{json .RepoDigests}}",
+          image,
+        ],
+        { PATH: base.path, HOME: base.home },
+      );
+      const digests: unknown = JSON.parse(raw);
+      if (!Array.isArray(digests) || !digests.includes(image))
+        throw new Error("Local image digest mismatch");
+    } catch {
+      throw new Error(
+        "Verified agent image is not available by digest on the selected Docker daemon; pull it explicitly before managed launch",
+      );
+    }
+  }
+}
