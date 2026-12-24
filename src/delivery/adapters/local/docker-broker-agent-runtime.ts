@@ -15,6 +15,7 @@ import {
 
 export type BrokerAgentDockerOptions = Readonly<{
   composeFile: string;
+  managedProject?: string;
   dockerSocket: string;
   egressNetwork: string;
   egressProxy: string;
@@ -56,6 +57,7 @@ async function requireBrokerNetwork(
   );
 }
 
+const ManagedProject = /^air-[0-9a-f]{24}$/;
 const PrivateSocket = 0o600;
 const PermissionMask = 0o777;
 const MinValidityMs = 30_000;
@@ -90,7 +92,13 @@ export class DockerBrokerAgentRuntime {
     private readonly verifySocket: SocketVerifier = requireSocket,
     private readonly now: () => number = Date.now,
     private readonly verifyNetwork: NetworkVerifier = requireBrokerNetwork,
-  ) {}
+  ) {
+    if (
+      options.managedProject !== undefined &&
+      !ManagedProject.test(options.managedProject)
+    )
+      throw new Error("Invalid managed Compose project name");
+  }
 
   async verifyTransport(issue: number): Promise<void> {
     if (!Number.isSafeInteger(issue) || issue <= 0)
@@ -171,10 +179,11 @@ export class DockerBrokerAgentRuntime {
       "--file",
       this.options.composeFile,
       "--project-name",
-      "air-broker-only",
+      this.options.managedProject ?? "air-broker-only",
       "run",
       "--detach",
       "--no-deps",
+      ...(this.options.managedProject ? ["--pull", "never"] : []),
       "--label",
       `${AgentContainerLabel.Issue}=${issue}`,
       "--label",
