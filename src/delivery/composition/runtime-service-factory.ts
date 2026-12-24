@@ -48,6 +48,7 @@ export class RuntimeServiceFactory {
       cwd: this.checkout,
       env: {
         ...this.snapshot.environment(role),
+        AIR_MANAGED_REPOSITORY_ID: String(this.snapshot.settings.repositoryId),
         PATH: this.host.path,
         HOME: this.host.home,
       },

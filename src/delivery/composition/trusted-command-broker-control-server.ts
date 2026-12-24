@@ -16,6 +16,7 @@ import {
 } from "../adapters/local/command-broker-control.js";
 
 type Provisioner = Readonly<{
+  sealForDrain(): void;
   ensure(issue: number, attempt: string): Promise<string>;
   confirm(issue: number, attempt: string): void;
   beginReconciliation(snapshot: string): void;
@@ -102,14 +103,16 @@ export class TrustedCommandBrokerControlServer {
     if (size > CommandBrokerControl.MaxSnapshotBytes)
       return this.reply(response, StatusCodes.REQUEST_TOO_LONG);
     const path = request.url ?? "";
+    const seal = CommandBrokerControl.SealPath.exec(path);
     const reconcile = CommandBrokerControl.ReconcilePath.exec(path);
     const launch = CommandBrokerControl.Path.exec(path);
-    if (!reconcile && !launch)
-      return this.reply(response, StatusCodes.NOT_FOUND);
-    const repositoryId = Number(reconcile?.[2] ?? launch?.[2]);
+    const management = seal ?? reconcile ?? launch;
+    if (!management) return this.reply(response, StatusCodes.NOT_FOUND);
+    const repositoryId = Number(seal?.[1] ?? reconcile?.[2] ?? launch?.[2]);
     if (repositoryId !== this.repositoryId)
       return this.reply(response, StatusCodes.FORBIDDEN);
     try {
+      if (seal) return await this.seal(request, response, size);
       if (reconcile) {
         await this.reconcile(request, reconcile, size);
         return this.reply(response, StatusCodes.NO_CONTENT);
@@ -128,6 +131,17 @@ export class TrustedCommandBrokerControlServer {
     } catch {
       this.reply(response, StatusCodes.SERVICE_UNAVAILABLE);
     }
+  }
+
+  private async seal(
+    request: IncomingMessage,
+    response: ServerResponse,
+    size: number,
+  ): Promise<void> {
+    if (size !== 0) return this.reply(response, StatusCodes.BAD_REQUEST);
+    await this.readBody(request, 0);
+    this.provisioner.sealForDrain();
+    this.reply(response, StatusCodes.NO_CONTENT);
   }
 
   private async reconcile(

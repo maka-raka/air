@@ -8,6 +8,7 @@ export const CommandBrokerControl = {
   Socket: "lifecycle.sock",
   Path: /^\/v2\/(ensure|confirm)\/([1-9][0-9]*)\/([1-9][0-9]*)\/([a-f0-9-]{36})$/,
   ReconcilePath: /^\/v2\/(snapshot|reconcile)\/([1-9][0-9]*)\/([a-f0-9-]{36})$/,
+  SealPath: /^\/v2\/seal\/([1-9][0-9]*)$/,
   Snapshot: "snapshot",
   MaxSnapshotBytes: 65536,
   Ensure: "ensure",
@@ -96,6 +97,11 @@ export class CommandBrokerControlClient {
     if (Buffer.byteLength(body) > CommandBrokerControl.MaxSnapshotBytes)
       throw new Error("Retention snapshot too large");
     await this.call(`/v2/reconcile/${this.repositoryId}/${snapshot}`, body);
+  }
+
+  /** Irreversible for this broker process; only the trusted supervisor calls it. */
+  async sealForDrain(): Promise<void> {
+    await this.call(`/v2/seal/${this.repositoryId}`, "");
   }
 
   private async call(path: string, body: string): Promise<void> {

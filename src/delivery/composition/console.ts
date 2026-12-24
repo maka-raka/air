@@ -124,6 +124,7 @@ export function readConsoleConfig(env: Env): ConsoleConfig {
 export async function composeConsole(
   config: ConsoleConfig,
   request?: HttpRequest,
+  expectedRepositoryId?: number,
 ): Promise<ConsoleRequestHandler> {
   const client = new GitHubRestClient({
     owner: config.owner,
@@ -132,6 +133,11 @@ export async function composeConsole(
     request,
   });
   const identity = await new GitHubRepositoryHttpAdapter(client).identity();
+  if (
+    expectedRepositoryId !== undefined &&
+    identity.id !== expectedRepositoryId
+  )
+    throw new Error("Managed repository identity mismatch");
   const users = new GitHubUserHttpAdapter(client);
   const accounts = await resolveServiceAccounts(users, config.accounts);
   const viewer = await users.viewer();
@@ -213,7 +219,9 @@ async function main(): Promise<void> {
     const rest = channel.supervised ? channel.args : loadEnvFile(channel.args);
     if (rest.length > 0) throw new Error(CONSOLE_USAGE);
     const config = readConsoleConfig(process.env);
-    const server = consoleServer(await composeConsole(config));
+    const server = consoleServer(
+      await composeConsole(config, undefined, channel.repositoryId),
+    );
     if (channel.signal.aborted) return;
     channel.signal.addEventListener("abort", () => server.close(), {
       once: true,

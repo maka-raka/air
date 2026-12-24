@@ -9,6 +9,7 @@ export class RuntimeWorkerChannel {
   readonly args: readonly string[];
   readonly supervised: boolean;
   readonly signal: AbortSignal;
+  readonly repositoryId?: number;
   private readonly controller = new AbortController();
   private announced = false;
 
@@ -16,6 +17,8 @@ export class RuntimeWorkerChannel {
     this.supervised = args[0] === SupervisedFlag;
     if (this.supervised && !process.send)
       throw new Error("Supervised service requires a parent IPC channel");
+    this.repositoryId = this.supervised ? this.readRepositoryId() : undefined;
+    if (this.supervised) process.umask(0o077);
     this.args = this.supervised ? args.slice(1) : args;
     this.signal = this.controller.signal;
     const stop = () => this.controller.abort();
@@ -24,6 +27,14 @@ export class RuntimeWorkerChannel {
     // Stop intake on loss of supervisor; keep brokers serving existing agents.
     const intake = role === RuntimeRole.Poller || role === RuntimeRole.Queue;
     if (this.supervised && intake) process.once("disconnect", stop);
+  }
+
+  private readRepositoryId(): number {
+    const value = process.env.AIR_MANAGED_REPOSITORY_ID ?? "";
+    const id = Number(value);
+    if (!/^[1-9][0-9]*$/.test(value) || !Number.isSafeInteger(id))
+      throw new Error("Supervised service requires verified repository ID");
+    return id;
   }
 
   async run(work: () => Promise<void>): Promise<void> {

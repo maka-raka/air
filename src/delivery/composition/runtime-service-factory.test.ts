@@ -58,6 +58,7 @@ test("factory selects only fixed installed roles and passes only their environme
     Object.values(RuntimeRole).map((role) => ({
       AIR_REPOSITORY: "fixture/project",
       ROLE_MARKER: role,
+      AIR_MANAGED_REPOSITORY_ID: "42",
       PATH: "/trusted/bin",
       HOME: "/trusted/home",
     })),

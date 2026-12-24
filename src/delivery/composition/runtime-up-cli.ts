@@ -1,3 +1,13 @@
+import { realpath } from "node:fs/promises";
+import { userInfo } from "node:os";
+import { isAbsolute, relative, resolve, sep } from "node:path";
+import { RunManagedRuntime } from "../application/run-managed-runtime.js";
+import { RuntimeRole } from "../application/supervise-runtime.js";
+import { FileRuntimeOwnership } from "../adapters/local/file-runtime-ownership.js";
+import { CommandBrokerControlClient } from "../adapters/local/command-broker-control.js";
+import { RuntimePilotPaths } from "../adapters/local/runtime-pilot-paths.js";
+import { RuntimeServiceFactory } from "./runtime-service-factory.js";
+import { RuntimePilotAdmission } from "./runtime-pilot-admission.js";
 import { DockerRuntimeInventory } from "../adapters/local/docker-runtime-inventory.js";
 import { CheckRuntimeStart } from "../application/check-runtime-start.js";
 import { ManagedBrokerSession } from "../adapters/local/managed-broker-session.js";
@@ -7,7 +17,12 @@ import { required } from "./config.js";
 
 const Check = "--check";
 const Usage =
-  "Usage: air up --check <manifest-file> <approved-commit-sha> <role-env-directory> (start is not implemented)";
+  "Usage: air up --check <manifest-file> <approved-commit-sha> <role-env-directory>";
+const Pilot = "--pilot";
+const HostAccepted = "--host-accepted";
+const PilotUsage =
+  "Usage: air up --pilot <manifest-file> <approved-commit-sha> <role-env-directory> --host-accepted";
+const Parent = "..";
 const Commit = /^[a-f0-9]{40}$/;
 
 export async function checkRuntimeUp(args: readonly string[]): Promise<string> {
@@ -31,4 +46,143 @@ export async function checkRuntimeUp(args: readonly string[]): Promise<string> {
     },
   ).run(path, commit, directory);
   return "Runtime preflight passed: release, local role configuration, images, agent egress and empty scoped container inventory. No services started; live repository identity, credentials, host acceptance and service health remain required.";
+}
+
+export function readPilotArgs(args: readonly string[]) {
+  const [flag, path, commit, directory, acceptance, ...rest] = args;
+  if (flag !== Pilot || acceptance !== HostAccepted)
+    throw new Error(PilotUsage);
+  if (rest.length !== 0 || !path) throw new Error(PilotUsage);
+  if (!commit || !Commit.test(commit)) throw new Error(PilotUsage);
+  if (!directory || !isAbsolute(directory)) throw new Error(PilotUsage);
+  return { path, commit, directory };
+}
+
+type Snapshot = Awaited<ReturnType<RuntimeRoleEnvironments["snapshot"]>>;
+
+function within(root: string, path: string): boolean {
+  const from = relative(root, path);
+  return from !== Parent && !from.startsWith(Parent + sep);
+}
+
+/** Foreground only, from a reviewed installed artifact, never an agent checkout. */
+export async function startRuntimePilot(
+  args: readonly string[],
+  signal: AbortSignal,
+): Promise<string> {
+  const { path, commit, directory } = readPilotArgs(args);
+  const checkout = await realpath(process.cwd());
+  const home = await realpath(userInfo().homedir);
+  if ((await realpath(required(process.env, "HOME"))) !== home)
+    throw new Error("Pilot requires the operator's real home");
+  if (within(checkout, home))
+    throw new Error("Checkout must not contain ownership registry");
+  const hostPath = required(process.env, "PATH");
+  for (const entry of hostPath.split(":")) {
+    if (!isAbsolute(entry) || within(checkout, await realpath(entry)))
+      throw new Error(
+        "Pilot requires a trusted absolute PATH outside target checkout",
+      );
+  }
+  const manifest = resolve(checkout, path);
+  const lock = await planRuntimeRelease(manifest, commit);
+  const snapshot = await new RuntimeRoleEnvironments().snapshot(
+    directory,
+    checkout,
+    lock.project.repository,
+  );
+  const host = { path: hostPath, home };
+  const settings = { ...snapshot.settings, ...host };
+  const inventory = new DockerRuntimeInventory(settings);
+  const control = new CommandBrokerControlClient(
+    required(
+      snapshot.environment(RuntimeRole.Command),
+      "AIR_COMMAND_CONTROL_DIR",
+    ),
+    settings.repositoryId,
+  );
+  const factory = new RuntimeServiceFactory(
+    snapshot,
+    checkout,
+    manifest,
+    commit,
+    host,
+  );
+  const managed = new RunManagedRuntime(
+    new FileRuntimeOwnership(home, settings.repositoryId),
+    {
+      verify: async () => {
+        const verified = await planRuntimeRelease(manifest, commit);
+        if (JSON.stringify(verified) !== JSON.stringify(lock))
+          throw new Error("Runtime release changed before admission");
+        await new ManagedBrokerSession().checkBoth(lock, settings);
+        await verifyPilotPaths(snapshot, checkout);
+        await new RuntimePilotAdmission(snapshot).verify();
+      },
+    },
+    {
+      requireEmpty: () => inventory.requireEmpty(),
+      waitForDrain: async () => {
+        await control.sealForDrain();
+        await inventory.waitForDrain();
+      },
+    },
+    {
+      start: (role) => {
+        const service = factory.start(role);
+        return {
+          ready: service.ready.then(() => console.log(`AIR ${role}: ready`)),
+          exited: service.exited,
+          stop: () => service.stop(),
+        };
+      },
+    },
+  );
+  console.log(
+    "AIR private pilot: verifying admission; Ctrl+C requests graceful shutdown.",
+  );
+  await managed.run(signal);
+  return "AIR pilot stopped cleanly; no containers or persistent state removed.";
+}
+
+async function verifyPilotPaths(
+  snapshot: Snapshot,
+  checkout: string,
+): Promise<void> {
+  const poller = snapshot.environment(RuntimeRole.Poller);
+  const push = snapshot.environment(RuntimeRole.Push);
+  const command = snapshot.environment(RuntimeRole.Command);
+  await new RuntimePilotPaths(checkout).verify(
+    [
+      required(poller, "AIR_STATE_DIR"),
+      required(poller, "AIR_LAUNCH_DIR"),
+      required(push, "AIR_PUSH_INGRESS_DIR"),
+      required(push, "AIR_PUSH_QUARANTINE_DIR"),
+      required(push, "AIR_PUSH_APPROVAL_DIR"),
+    ],
+    [
+      required(push, "AIR_PUSH_SOCKET_DIR"),
+      required(command, "AIR_COMMAND_SOCKET_ROOT"),
+      required(command, "AIR_COMMAND_CONTROL_DIR"),
+    ],
+    [
+      required(poller, "AIR_AUDIT_LOG"),
+      required(command, "AIR_AUDIT_LOG"),
+      required(poller, "AIR_LITE_INTEGRITY_FILE"),
+    ],
+  );
+}
+
+export async function runRuntimeUp(args: readonly string[]): Promise<string> {
+  if (args[0] !== Pilot) return checkRuntimeUp(args);
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  process.on("SIGINT", stop);
+  process.on("SIGTERM", stop);
+  try {
+    return await startRuntimePilot(args, controller.signal);
+  } finally {
+    process.removeListener("SIGINT", stop);
+    process.removeListener("SIGTERM", stop);
+  }
 }

@@ -49,7 +49,7 @@ class Fixture {
     const exited = new Promise<void>((resolve) => {
       exit = resolve;
     });
-    if (role === "poller") setImmediate(() => this.controller.abort());
+    if (role === "queue") setImmediate(() => this.controller.abort());
     return {
       ready: Promise.resolve(),
       exited,
@@ -69,8 +69,8 @@ const started = [
   "start:push",
   "start:command",
   "start:ui",
-  "start:queue",
   "start:poller",
+  "start:queue",
 ];
 const intake = ["stop:poller", "stop:queue"];
 

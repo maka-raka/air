@@ -142,7 +142,7 @@ acceptance. The legacy Compose path is not a fallback for broker-only lite.
 
 ### Preflight for one-command startup (lite)
 
-Before orchestration, use the read-only phase of the future `air up` command:
+Before orchestration, use the read-only phase of `air up`:
 
 ```sh
 npx --no air up --check air-images.json "$COMMIT" /absolute/private/air-roles
@@ -180,12 +180,12 @@ A successful result is **not live admission**: service-specific parsing,
 remote repository and credential verification, registry-profile/sandbox and
 host acceptance, signed integrity verification, service readiness and
 quiescent shutdown still belong to the actual runtime. The bare
-`air up` command is deliberately refused until orchestration is reviewed.
+`air up` command is deliberately refused; the pilot requires explicit admission.
 
-### Managed lifecycle contract (not yet activated)
+### Managed private pilot (foreground)
 
 The application supervisor defines the startup order: push broker, command
-broker, read-only UI, queue, then poller. Each must report role-specific
+broker, read-only UI, poller, then queue. Each must report role-specific
 readiness before the next starts; process liveness alone is not readiness.
 A startup failure or unexpected exit interrupts further startup, without
 automatic restart or fallback to the legacy launcher. On shutdown, both
@@ -224,12 +224,32 @@ not establish that in-flight work completed. On uncertain shutdown retain the
 ownership lock and any surviving brokers for operator reconciliation.
 
 `air up --check` now also checks empty scoped inventory without taking the
-ownership lock or changing Docker state. The guarded use case and its concrete
-ownership/inventory adapters are implemented and tested; actual startup still
-requires composition with live admission, integrity and host acceptance, plus
-handling unresolved queue launch attempts before trusting drain. Do not invoke
-internal supervised workers manually or interpret these tests as Docker
-Desktop acceptance.
+ownership lock or changing Docker state. After actual host acceptance (#195), use a reviewed installed CLI with a clean,
+trusted absolute PATH (not a project-injected npx PATH), the canonical OS home,
+and a disposable private test repository only:
+
+```sh
+air up --pilot air-images.json "$COMMIT" /absolute/private/air-roles --host-accepted
+```
+
+The flag is an operator attestation, not proof of host acceptance. Do not use
+production credentials. The runtime re-verifies the configuration under the
+ownership lock, checks repository identity and privacy with each role's token,
+checks distinct operator/agent/approver identities, and verifies the scoped
+publisher and checkout App token profiles. PAT scope restrictions must still
+be checked independently. Trusted state directories must be canonical, owned,
+mode 0700, outside the target checkout; broker roots must initially be empty
+and existing audit/checkpoint files private regular files. The poller must
+report readiness before queue dispatch; the broker independently enforces
+integrity before provisioning.
+
+The foreground command starts trusted host workers and isolated Docker agents.
+Ctrl+C requests graceful shutdown. Command provisioning is sealed before drain
+inventory is trusted; unresolved launch evidence prevents broker shutdown and
+ownership release. Inspect ambiguous state manually; never force-delete the
+lock. Detached start, status and down are not implemented. Do not invoke
+internal supervised workers manually or interpret automated tests as actual
+Docker Desktop acceptance.
 
 ## 1. Environment files
 
