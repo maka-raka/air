@@ -69,6 +69,9 @@ jobs:
       - name: Trusted broker socket is isolated from the agent
         run: bash docker/broker/smoke.sh
 
+      - name: Containerized brokers on volume sockets (ADR-0018 spike)
+        run: bash docker/runtime/volume-sockets-smoke.sh air:ci air-agent:ci
+
       - name: Poller refuses to start without configuration
         run: |
           set +e
@@ -282,6 +285,9 @@ jobs:
 
       - name: Trusted broker socket is isolated from the agent
         run: bash docker/broker/smoke.sh
+
+      - name: Containerized brokers on volume sockets (ADR-0018 spike)
+        run: bash docker/runtime/volume-sockets-smoke.sh air:ci air-agent:ci
 
       - name: Broker-only agent rejects legacy credentials and missing sockets
         run: |
