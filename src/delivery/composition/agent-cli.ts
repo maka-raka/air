@@ -73,7 +73,7 @@ import { verifyAuditChain } from "../adapters/local/hash-chained-audit-log.js";
 import { DemoMode } from "./demo-mode.js";
 import { AgentPushResult } from "../adapters/local/agent-push-socket-client.js";
 import { runAgentPush } from "./agent-push-cli.js";
-import { setupRuntime, verifyRuntimeRelease } from "./runtime-release-cli.js";
+import { dockerRuntimeCommand, setupRuntime } from "./runtime-release-cli.js";
 import { AgentCommandSocketClient } from "../adapters/local/agent-command-socket-client.js";
 import type { AgentCommandReply } from "../adapters/local/agent-command-protocol.js";
 
@@ -144,6 +144,7 @@ export const USAGE = `Usage:
   air templates [--check] [--force] [--lens <name,...|all>]
   air doctor [--strict]
   air docker verify <manifest-file> <approved-commit-sha>
+  air docker plan <manifest-file> <approved-commit-sha>
   air setup <manifest-file> <approved-commit-sha>
   air audit verify <file>
 
@@ -759,7 +760,7 @@ async function main(): Promise<void> {
     return;
   }
   if (argv[0] === AgentCliCommand.Docker) {
-    console.log(await verifyRuntimeRelease(argv.slice(1)));
+    console.log(await dockerRuntimeCommand(argv.slice(1)));
     return;
   }
   if (argv[0] === AgentCliCommand.Doctor) {
