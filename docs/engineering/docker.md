@@ -206,11 +206,30 @@ verification. Timeout or unknown termination is an error, never a forced kill.
 Intake roles abort on loss of the parent IPC connection; support roles are not
 signalled solely because that connection is lost.
 
-The application lifecycle and child-process contracts are implemented and tested;
-exclusive ownership, admission checks and repository-scoped inventory drain
-must still be wired before exposing actual startup. `air up --check` remains
-the only supported managed up operation. Do not invoke internal supervised
-workers manually or interpret these tests as Docker Desktop acceptance.
+The managed runtime use case now holds one private ownership directory per
+immutable repository ID under the operator's canonical home, before admission
+and until a confirmed shutdown. It refuses an existing lock, including stale
+locks; only manual reconciliation can clear a crash lock. This coordinates
+managed callers using the same OS account and canonical home, not other users,
+hosts, or manual/legacy launchers. Do not run those concurrently.
+
+The strict inventory adapter queries all container states on the explicit
+local daemon and exact broker repository ID. It refuses malformed, duplicate,
+foreign or unknown results. Startup refuses any retained scoped container;
+shutdown waits up to ten minutes for all containers to be exited or absent.
+Paused, created, restarting, removing, dead and running states are not proof
+of drain. No containers are killed, restarted, pruned or removed. A clean
+child exit requested by the supervisor is required; an unexpected exit does
+not establish that in-flight work completed. On uncertain shutdown retain the
+ownership lock and any surviving brokers for operator reconciliation.
+
+`air up --check` now also checks empty scoped inventory without taking the
+ownership lock or changing Docker state. The guarded use case and its concrete
+ownership/inventory adapters are implemented and tested; actual startup still
+requires composition with live admission, integrity and host acceptance, plus
+handling unresolved queue launch attempts before trusting drain. Do not invoke
+internal supervised workers manually or interpret these tests as Docker
+Desktop acceptance.
 
 ## 1. Environment files
 
