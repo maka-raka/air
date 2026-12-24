@@ -43,8 +43,11 @@ compose=(docker compose -f compose.yaml -f compose.broker.yaml --profile agent)
 "${compose[@]}" config --format json | jq -e '
   .services.agent.volumes |
   map(select(.target == "/run/air-push.sock")) |
-  length == 1 and .[0].read_only and (.[0].bind.create_host_path == false)
+  length == 1 and .[0].type == "bind" and .[0].read_only == true and
+  ((.[0].bind // {}) | (has("create_host_path") | not) or .create_host_path == false)
 '
+# Older Compose serializers omit an explicit false. The source YAML is
+# unchanged; runtime tests below require that missing paths are not created.
 
 # The unprivileged agent can connect to the single read-only socket mount,
 # but cannot see broker directories or its credentials.
@@ -55,6 +58,9 @@ compose=(docker compose -f compose.yaml -f compose.broker.yaml --profile agent)
   assert.equal(process.env.AIR_PUSH_REPOSITORY_ID, "42");
   assert.equal(process.env.AIR_PUSH_SOCKET, "/run/air-push.sock");
   assert.ok(fs.statSync(process.env.AIR_PUSH_SOCKET).isSocket());
+  const mount = fs.readFileSync("/proc/self/mountinfo","utf8").split("\n")
+    .map(line => line.split(" ")).find(fields => fields[4] === process.env.AIR_PUSH_SOCKET);
+  assert.ok(mount && mount[5].split(",").includes("ro"), "socket mount must be read-only");
   assert.ok(!fs.existsSync("/broker"));
   for (const name of ["AIR_PUSH_READ_TOKEN", "AIR_GITHUB_APP_PRIVATE_KEY_PEM", "AIR_OPERATOR_SIGNING_KEY"])
     assert.equal(process.env[name], undefined);
@@ -67,7 +73,7 @@ compose=(docker compose -f compose.yaml -f compose.broker.yaml --profile agent)
 
 # A missing socket never turns into a host directory.
 missing="$root/socket/missing.sock"
-if AIR_PUSH_SOCKET_HOST="$missing" "${compose[@]}" run --rm --no-deps --entrypoint true agent; then
+if out=$(AIR_PUSH_SOCKET_HOST="$missing" "${compose[@]}" run --rm --no-deps --entrypoint true agent 2>&1); then
   echo "missing socket was accepted" >&2
   exit 1
 fi
@@ -75,6 +81,8 @@ if sudo test -e "$missing"; then
   echo "missing socket path was created" >&2
   exit 1
 fi
+grep -Fq "$missing" <<<"$out"
+grep -qiE "bind source path does not exist|no such file or directory" <<<"$out"
 
 # Start the actual command transport with an isolated fixture command port.
 docker run -d --name air-command-ci --network none --read-only --tmpfs /tmp \
@@ -122,8 +130,12 @@ broker_compose=(docker compose --env-file /dev/null -f compose.broker-only.yaml)
     assert.equal(process.env[name], undefined);
   assert.ok(!fs.existsSync("/broker"));
   assert.ok(!fs.existsSync("/var/run/docker.sock"));
+  const mounts = fs.readFileSync("/proc/self/mountinfo", "utf8").split("\n")
+    .map(line => line.split(" "));
   for (const path of [process.env.AIR_PUSH_SOCKET, process.env.AIR_AGENT_COMMAND_SOCKET]) {
     assert.ok(fs.statSync(path).isSocket());
+    const mount = mounts.find(fields => fields[4] === path);
+    assert.ok(mount && mount[5].split(",").includes("ro"), "broker mount must be read-only");
     const request = http.get({socketPath: path, path: "/"}, response => {
       response.resume();
       assert.equal(response.statusCode, 405);
@@ -131,6 +143,22 @@ broker_compose=(docker compose --env-file /dev/null -f compose.broker-only.yaml)
     request.setTimeout(5000, () => request.destroy(new Error("socket timeout")));
   }
 '
+
+# Neither broker socket bind may create a missing host directory. Test the
+# actual standalone Compose service, not a re-serialized config.
+for variable in AIR_PUSH_SOCKET_HOST AIR_AGENT_COMMAND_SOCKET_HOST; do
+  missing="$root/commands/missing-$variable.sock"
+  if out=$(env "$variable=$missing" "${broker_compose[@]}" run --rm --no-deps --entrypoint true broker-agent 2>&1); then
+    echo "missing broker socket was accepted" >&2
+    exit 1
+  fi
+  if sudo test -e "$missing"; then
+    echo "missing broker socket path was created" >&2
+    exit 1
+  fi
+  grep -Fq "$missing" <<<"$out"
+  grep -qiE "bind source path does not exist|no such file or directory" <<<"$out"
+done
 
 # Exercise the actual entrypoint through both mounted sockets. Git is a
 # fixture, so the test can never use a real token or contact GitHub.
