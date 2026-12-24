@@ -36,25 +36,39 @@ trap cleanup EXIT
 umask 077
 openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$secrets/push_app_key" 2>/dev/null
 printf 'fixture-read-token' >"$secrets/push_read_token"
+# Outside Swarm a Compose secret is a bind mount that keeps the host owner,
+# so the runtime user can only read it through the other bits. The private
+# 0700 host directory is the boundary; only this role mounts the file.
+chmod 0644 "$secrets"/push_*
 AIR_SPIKE_OPERATOR_PUBLIC_KEY="$(openssl genpkey -algorithm ED25519 | openssl pkey -pubout -outform DER | base64 | tr -d '\n')"
 export AIR_SPIKE_OPERATOR_PUBLIC_KEY
 
 "${compose[@]}" up --detach --wait --wait-timeout 60 push command >/dev/null
 echo "PASS: brokers healthy on volume sockets"
 
-# Secrets: present only in the push broker, as private files of its user.
+# Secrets: read-only files in the push broker only, never in its environment.
 "${compose[@]}" exec -T push node -e '
   const assert = require("node:assert/strict");
   const fs = require("node:fs");
+  const mounts = fs.readFileSync("/proc/self/mountinfo", "utf8").split("\n").filter(Boolean).map((l) => l.split(" "));
   for (const name of ["push_read_token", "push_app_key"]) {
-    const st = fs.statSync("/run/secrets/" + name);
+    const path = "/run/secrets/" + name;
+    const st = fs.statSync(path);
     console.log(`secret ${name}: uid=${st.uid} mode=${(st.mode & 0o777).toString(8)}`);
-    assert.equal(st.uid, process.getuid(), name + " owner");
-    assert.equal(st.mode & 0o077, 0, name + " readable by others");
+    fs.accessSync(path, fs.constants.R_OK);
+    assert.throws(() => fs.accessSync(path, fs.constants.W_OK), name + " writable");
+    const mount = mounts.find((f) => f[4] === path);
+    assert.ok(mount && mount[5].split(",").includes("ro"), name + " must be read-only");
   }
-  assert.equal(process.env.AIR_PUSH_READ_TOKEN, undefined);
 '
-echo "PASS: secrets private to the push broker"
+# The container configuration never carries credential values.
+if docker inspect --format '{{json .Config.Env}}' "$("${compose[@]}" ps -q push)" |
+  grep -qE 'AIR_PUSH_READ_TOKEN|AIR_GITHUB_APP_PRIVATE_KEY_PEM|fixture-read-token'; then
+  echo "credential in container configuration" >&2
+  exit 1
+fi
+"${compose[@]}" exec -T command sh -c '! test -e /run/secrets'
+echo "PASS: secrets read-only in the push broker only"
 
 # The broker side still sees native sockets with its own owner and 0600.
 for target in push:/broker/socket/push.sock command:/commands/issue-42/commands.sock; do
