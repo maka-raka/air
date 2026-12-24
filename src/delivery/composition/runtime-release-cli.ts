@@ -1,4 +1,6 @@
 import { readFile } from "node:fs/promises";
+import { LocalRuntimeProjectStore } from "../adapters/local/runtime-project-store.js";
+import { SetupRuntime } from "../application/setup-runtime.js";
 import { RuntimeAttestation } from "../adapters/local/runtime-attestation.js";
 import { VerifyRuntimeRelease } from "../application/verify-runtime-release.js";
 
@@ -15,15 +17,37 @@ export async function verifyRuntimeRelease(
   const [action, path, commit, ...rest] = args;
   if (action !== Verify || rest.length > 0) throw new Error(Usage);
   if (!path || !commit) throw new Error(Usage);
+  const release = await releaseVerifier().run(
+    path,
+    await installedVersion(),
+    commit,
+  );
+  return `Verified ${release.release} (${release.commit})\nRuntime: ${release.runtime}\nAgent: ${release.agent}\nNo containers started.`;
+}
+
+async function installedVersion(): Promise<string> {
   const pkg = JSON.parse(
     await readFile(
       new URL("../../../../package.json", import.meta.url),
       "utf8",
     ),
   ) as { version: string };
-  const release = await new VerifyRuntimeRelease(
-    new RuntimeAttestation(),
-    Images,
-  ).run(path, pkg.version, commit);
-  return `Verified ${release.release} (${release.commit})\nRuntime: ${release.runtime}\nAgent: ${release.agent}\nNo containers started.`;
+  return pkg.version;
+}
+
+function releaseVerifier(): VerifyRuntimeRelease {
+  return new VerifyRuntimeRelease(new RuntimeAttestation(), Images);
+}
+
+const SetupUsage = "Usage: air setup <manifest-file> <approved-commit-sha>";
+
+export async function setupRuntime(args: readonly string[]): Promise<string> {
+  const [path, commit, ...rest] = args;
+  if (!path || !commit) throw new Error(SetupUsage);
+  if (rest.length > 0) throw new Error(SetupUsage);
+  const result = await new SetupRuntime(
+    releaseVerifier(),
+    new LocalRuntimeProjectStore(process.cwd()),
+  ).run(path, await installedVersion(), commit);
+  return `Runtime lock ${result}: .air/runtime.json\nNo credentials written or containers started. Host preflight still required.`;
 }
