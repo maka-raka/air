@@ -71,11 +71,16 @@ export async function setupRuntime(args: readonly string[]): Promise<string> {
   const [path, commit, ...rest] = args;
   if (!path || !commit) throw new Error(SetupUsage);
   if (rest.length > 0) throw new Error(SetupUsage);
-  const result = await new SetupRuntime(
+  const { result } = await prepareRuntimeRelease(path, commit);
+  return `Runtime lock ${result}: .air/runtime.json\nNo credentials written or containers started. Host preflight still required.`;
+}
+
+/** Returns the exact lock whose verified bytes were saved or matched. */
+export async function prepareRuntimeRelease(path: string, commit: string) {
+  return new SetupRuntime(
     releaseVerifier(),
     new LocalRuntimeProjectStore(process.cwd()),
-  ).run(path, await installedVersion(), commit);
-  return `Runtime lock ${result}: .air/runtime.json\nNo credentials written or containers started. Host preflight still required.`;
+  ).prepare(path, await installedVersion(), commit);
 }
 
 const Plan = "plan";
