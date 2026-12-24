@@ -4,6 +4,21 @@ Checkpoint: 2026-12-22. Repository baseline observed before this documentation
 change: [main at PR #186](https://github.com/maka-raka/air/commit/5bfcb7435fe6ac6a8f7bbf7eaa2ed0324f75e506).
 This file is a dated handoff, not live health or authorization.
 
+## 2026-12-24 checkpoint
+
+- Observed [main after PR #226](https://github.com/maka-raka/air/commit/1fdf620212ae61ab191e949f93d4eb01f5851ec6).
+  Push CI succeeded: [Delivery core](https://github.com/maka-raka/air/actions/runs/51637225421),
+  [Docker images](https://github.com/maka-raka/air/actions/runs/51637225451),
+  [Security scan](https://github.com/maka-raka/air/actions/runs/51637225518).
+- Managed foreground pilot startup, status/logs/down, runtime doctor,
+  role scaffold and guided onboarding are implemented; the read-only console
+  now distinguishes unknown agent inventory from a fresh empty snapshot.
+- Next bounded verification: #227, real Docker inventory smoke coverage
+  without credentials. This does not replace the operator acceptance checklist.
+- Release/tag approval, scoped credential verification and live disposable
+  repository pilot on the actual operator host remain unverified here.
+
+
 ## Resume in Codex
 
 Read [AGENTS.md](AGENTS.md) first, then [GOALS.md](GOALS.md),

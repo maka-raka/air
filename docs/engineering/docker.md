@@ -339,6 +339,26 @@ lock. Detached start is not implemented. Do not invoke internal supervised
 workers manually or interpret automated tests as actual Docker Desktop
 acceptance.
 
+### Credential-free inventory smoke test
+
+The Delivery core CI sandbox-integration job exercises the actual local Docker
+inventory adapter using the already-built runtime image. It verifies exact
+repository scoping, refusal of retained containers (including exited ones),
+drain timeout without mutation, and fail-closed behavior when Docker is
+unavailable. Test containers have no network or credentials, and cleanup
+removes only their explicit fixture IDs.
+
+On a disposable trusted Linux Docker test host, with no real workload:
+
+```sh
+docker build -t air:egress-ci .
+npm run build
+AIR_RUNTIME_INVENTORY_INTEGRATION=1 node --test dist/src/delivery/adapters/local/docker-runtime-inventory.integration.test.js
+```
+
+The opt-in test uses the explicit `/var/run/docker.sock` daemon; ordinary
+`npm test` skips it. This is not a live pilot or proof of host acceptance.
+
 ### Manage a running private pilot
 
 From the same canonical target checkout, using the reviewed installed CLI
