@@ -4,6 +4,7 @@ import type { RuntimeOwnershipPort } from "../../application/run-managed-runtime
 
 const RootName = ".air-managed-runtime";
 const AlreadyExists = "EEXIST";
+const Missing = "ENOENT";
 const PrivateMode = 0o700;
 
 async function ownedDirectory(path: string, privateMode: boolean) {
@@ -32,6 +33,31 @@ export class FileRuntimeOwnership implements RuntimeOwnershipPort {
       throw new Error("Expected canonical operator home");
     if (!Number.isSafeInteger(repositoryId) || repositoryId <= 0)
       throw new Error("Invalid repository ID");
+  }
+
+  controlPath(): string {
+    return join(this.home, RootName, String(this.repositoryId), "ctl");
+  }
+
+  async hasOwnership(): Promise<boolean> {
+    await ownedDirectory(this.home, false);
+    const root = join(this.home, RootName);
+    if (!(await this.exists(root))) return false;
+    await ownedDirectory(root, true);
+    const lock = join(root, String(this.repositoryId));
+    if (!(await this.exists(lock))) return false;
+    await ownedDirectory(lock, true);
+    return true;
+  }
+
+  private async exists(path: string): Promise<boolean> {
+    try {
+      await lstat(path);
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === Missing) return false;
+      throw error;
+    }
   }
 
   async acquire() {
