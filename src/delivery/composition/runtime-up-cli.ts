@@ -136,7 +136,7 @@ export async function startRuntimePilot(
         return {
           release: async () => {
             await channel.close();
-            // The lock directory is released only when empty.
+            // Staged secrets never outlive the supervisor's ownership.
             await removeStaged();
             await lease.release();
           },
@@ -151,7 +151,7 @@ export async function startRuntimePilot(
         await new ManagedBrokerSession().checkBoth(lock, settings);
         await new RuntimePilotAdmission(snapshot).verify();
         project = await contained.prepare(
-          ownership.privateDirectory(),
+          ownership.stagingDirectory(),
           inventory,
         );
       },
