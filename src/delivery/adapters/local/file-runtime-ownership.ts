@@ -36,13 +36,15 @@ export class FileRuntimeOwnership implements RuntimeOwnershipPort {
   }
 
   controlPath(): string {
-    return join(this.privateDirectory(), "ctl");
+    return join(this.home, RootName, String(this.repositoryId), "ctl");
   }
 
-  /** The held lock directory: private 0700, and released only when empty,
-   * so anything staged inside it must be removed first. */
-  privateDirectory(): string {
-    return join(this.home, RootName, String(this.repositoryId));
+  /** Where a run stages files the engine bind-mounts: the private root,
+   * never the per-run lock directory. Docker Desktop keeps a stale view of
+   * a directory removed and recreated under the same name, and refuses to
+   * mount files beneath it; the root is created once and never removed. */
+  stagingDirectory(): string {
+    return join(this.home, RootName);
   }
 
   async hasOwnership(): Promise<boolean> {

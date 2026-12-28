@@ -1,5 +1,13 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  realpath,
+  rm,
+  stat,
+  symlink,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -68,6 +76,25 @@ test("rejects a symlink root, public root and replaced lock", async () => {
     await mkdir(lock, { mode: 0o700 });
     await assert.rejects(lease.release(), /ownership changed/);
     await assert.rejects(own.acquire(), /ownership unavailable/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("stages in the persistent private root, never the per-run lock", async () => {
+  // Arrange
+  const root = await home();
+  const ownership = new FileRuntimeOwnership(root, 42);
+  try {
+    // Act
+    const lease = await ownership.acquire();
+    await lease.release();
+
+    // Assert
+    const staging = ownership.stagingDirectory();
+    assert.equal(staging, join(root, ".air-managed-runtime"));
+    assert.notEqual(staging, join(ownership.controlPath(), ".."));
+    assert.equal((await stat(staging)).mode & 0o777, 0o700);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
