@@ -36,7 +36,13 @@ export class FileRuntimeOwnership implements RuntimeOwnershipPort {
   }
 
   controlPath(): string {
-    return join(this.home, RootName, String(this.repositoryId), "ctl");
+    return join(this.privateDirectory(), "ctl");
+  }
+
+  /** The held lock directory: private 0700, and released only when empty,
+   * so anything staged inside it must be removed first. */
+  privateDirectory(): string {
+    return join(this.home, RootName, String(this.repositoryId));
   }
 
   async hasOwnership(): Promise<boolean> {

@@ -6,9 +6,11 @@ import { RuntimeControlChannel } from "../adapters/local/runtime-control-channel
 import { RunManagedRuntime } from "../application/run-managed-runtime.js";
 import { RuntimeRole } from "../application/supervise-runtime.js";
 import { FileRuntimeOwnership } from "../adapters/local/file-runtime-ownership.js";
-import { CommandBrokerControlClient } from "../adapters/local/command-broker-control.js";
 import { RuntimePilotPaths } from "../adapters/local/runtime-pilot-paths.js";
-import { RuntimeServiceFactory } from "./runtime-service-factory.js";
+import {
+  ContainedRuntimeProject,
+  type PreparedProject,
+} from "./contained-runtime-project.js";
 import { RuntimePilotAdmission } from "./runtime-pilot-admission.js";
 import { DockerRuntimeInventory } from "../adapters/local/docker-runtime-inventory.js";
 import { CheckRuntimeStart } from "../application/check-runtime-start.js";
@@ -26,6 +28,8 @@ const PilotUsage =
   "Usage: air up --pilot <manifest-file> <approved-commit-sha> <role-env-directory> --host-accepted";
 const Parent = "..";
 const Commit = /^[a-f0-9]{40}$/;
+// The supervisor's start order ends with the queue.
+const LastRole = RuntimeRole.Queue;
 
 export async function checkRuntimeUp(args: readonly string[]): Promise<string> {
   const [flag, path, commit, directory, ...rest] = args;
@@ -84,7 +88,8 @@ export async function readPilotHost() {
   return { checkout, home, path: hostPath };
 }
 
-/** Foreground only, from a reviewed installed artifact, never an agent checkout. */
+/** Foreground only, from a reviewed installed artifact, never an agent
+ * checkout. The five roles run as one contained Compose project (ADR-0018). */
 export async function startRuntimePilot(
   args: readonly string[],
   signal: AbortSignal,
@@ -101,20 +106,7 @@ export async function startRuntimePilot(
   const host = { path: hostPath, home };
   const settings = { ...snapshot.settings, ...host };
   const inventory = new DockerRuntimeInventory(settings);
-  const control = new CommandBrokerControlClient(
-    required(
-      snapshot.environment(RuntimeRole.Command),
-      "AIR_COMMAND_CONTROL_DIR",
-    ),
-    settings.repositoryId,
-  );
-  const factory = new RuntimeServiceFactory(
-    snapshot,
-    checkout,
-    manifest,
-    commit,
-    host,
-  );
+  const contained = new ContainedRuntimeProject(lock, snapshot, settings);
   const ownership = new FileRuntimeOwnership(home, settings.repositoryId);
   const controller = new AbortController();
   const state = new RuntimeControl(() => controller.abort());
@@ -127,6 +119,10 @@ export async function startRuntimePilot(
     settings.repositoryId,
     checkout,
   );
+  let project: PreparedProject | undefined;
+  const removeStaged = async () => {
+    await project?.remove();
+  };
   const managed = new RunManagedRuntime(
     {
       acquire: async () => {
@@ -140,6 +136,8 @@ export async function startRuntimePilot(
         return {
           release: async () => {
             await channel.close();
+            // The lock directory is released only when empty.
+            await removeStaged();
             await lease.release();
           },
         };
@@ -151,22 +149,35 @@ export async function startRuntimePilot(
         if (JSON.stringify(verified) !== JSON.stringify(lock))
           throw new Error("Runtime release changed before admission");
         await new ManagedBrokerSession().checkBoth(lock, settings);
-        await verifyPilotPaths(snapshot, checkout);
         await new RuntimePilotAdmission(snapshot).verify();
+        project = await contained.prepare(
+          ownership.privateDirectory(),
+          inventory,
+        );
       },
     },
     {
-      requireEmpty: () => inventory.requireEmpty(),
-      waitForDrain: async () => {
-        await control.sealForDrain();
-        await inventory.waitForDrain();
+      requireEmpty: async () => {
+        try {
+          await inventory.requireEmpty();
+        } catch (error) {
+          await removeStaged();
+          throw error;
+        }
       },
+      // The contained queue seals command provisioning on its clean stop.
+      waitForDrain: () => inventory.waitForDrain(),
     },
     {
       start: (role) => {
-        const service = state.track(role, factory.start(role));
+        if (!project) throw new Error("Contained runtime project unprepared");
+        const service = state.track(role, project.lifecycle.start(role));
         return {
-          ready: service.ready.then(() => console.log(`AIR ${role}: ready`)),
+          ready: service.ready.then(async () => {
+            console.log(`AIR ${role}: ready`);
+            // Every role has read its secrets once the last one is ready.
+            if (role === LastRole) await removeStaged();
+          }),
           exited: service.exited,
           stop: () => service.stop(),
         };
@@ -181,12 +192,13 @@ export async function startRuntimePilot(
   try {
     await managed.run(controller.signal);
   } finally {
-    // Failed/ambiguous shutdown retains ownership and surviving brokers,
+    // Failed/ambiguous shutdown retains ownership and surviving roles,
     // but must not advertise a live supervisor after run() returns.
     signal.removeEventListener("abort", stop);
+    await removeStaged();
     await channel.close();
   }
-  return "AIR pilot stopped cleanly; no containers or persistent state removed.";
+  return "AIR pilot stopped cleanly; no containers, volumes or persistent state removed.";
 }
 
 export async function verifyPilotPaths(

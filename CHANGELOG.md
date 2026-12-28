@@ -7,6 +7,7 @@ Changes that affect projects using AIR. Versions follow semver; before 1.0 a min
 ### Changed
 
 - **The runtime image includes the Docker client.** It now carries the Docker CLI 29.10.2 and the Compose plugin 5.8.1, static release binaries pinned by SHA-256 per architecture, without the daemon, containerd or runc. The contained queue of the upcoming managed runtime starts agents with them ([ADR-0018](docs/architecture/adr/0018-containerized-trusted-runtime.md)). The image grows by about 70 MB. No role gets access to a Docker socket from this change.
+- **`air up --pilot` runs the five roles as containers.** After admission it starts one Compose project per repository from the verified runtime image ([ADR-0018](docs/architecture/adr/0018-containerized-trusted-runtime.md)). The roles share sockets and state on that project's named volumes instead of host directories, so the pilot works on Docker Desktop. Each role reads its own credentials as Compose secrets. These are staged in the private ownership directory and removed once the queue is ready, or when the pilot stops. Agents mount only the push socket and their own issue's command socket, as volume subpaths. Only the queue gets the Docker socket. Stopping still never kills or removes anything; the volumes outlive the pilot. The path settings in the role files are still read but no longer used by the pilot. `air up --check` and `air doctor --runtime` follow in the next change.
 
 ## 0.5.0-rc.2 (2026-12-24)
 
