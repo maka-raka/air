@@ -194,14 +194,16 @@ export class DockerBrokerAgentRuntime {
       String(issue),
     ];
     try {
-      await this.runner(args, this.environment(checkout));
+      await this.runner(args, this.environment(issue, checkout));
     } catch {
       // Child output and error objects might contain the credential.
       throw new Error("Broker-only Docker launch failed");
     }
   }
 
-  private environment(checkout: Checkout): NodeJS.ProcessEnv {
+  // AIR_AGENT_ISSUE selects the issue's command socket subpath in the
+  // contained agent plan; the host-path plan ignores it.
+  private environment(issue: number, checkout: Checkout): NodeJS.ProcessEnv {
     const options = this.options;
     return {
       PATH: options.path,
@@ -217,6 +219,7 @@ export class DockerBrokerAgentRuntime {
       AIR_BROKER_EGRESS_NETWORK: options.egressNetwork,
       AIR_BROKER_EGRESS_PROXY: options.egressProxy,
       AIR_AGENT_COMMAND_SOCKET_HOST: options.commandSocket,
+      AIR_AGENT_ISSUE: String(issue),
       ANTHROPIC_API_KEY: options.anthropicApiKey,
       CLAUDE_CODE_OAUTH_TOKEN: options.claudeOAuthToken,
     };

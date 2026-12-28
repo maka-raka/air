@@ -96,8 +96,30 @@ test("starts every role contained, hardened and from the pinned runtime image", 
       "/tmp/air-ready",
     ]);
     assert.equal(service.environment.AIR_MANAGED_REPOSITORY_ID, "42");
+    assert.equal(service.environment.HOME, "/tmp");
     assert.equal(service.privileged, undefined);
   }
+});
+
+test("only the queue learns the verified agent plan identity", () => {
+  // Arrange
+  const others = Object.values(RuntimeRole).filter(
+    (role) => role !== RuntimeRole.Queue,
+  );
+
+  // Act
+  const plan = render();
+
+  // Assert
+  const queue = plan.services.queue.environment;
+  assert.equal(queue.AIR_MANAGED_PROJECT, project);
+  assert.equal(queue.AIR_MANAGED_ORIGIN, "example/demo");
+  assert.equal(queue.AIR_MANAGED_AGENT_IMAGE, lock.release.agent);
+  for (const role of others)
+    assert.equal(
+      plan.services[role].environment.AIR_MANAGED_AGENT_IMAGE,
+      undefined,
+    );
 });
 
 test("credentials reach each role only as its own secret files", () => {

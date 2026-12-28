@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   readBrokerQueueConfig,
+  readContainedAgentPlan,
   readManagedQueueArgs,
 } from "./trusted-broker-queue-cli.js";
 
@@ -79,4 +80,30 @@ it("requires explicit managed mode and full approved SHA", () => {
   ]) {
     assert.throws(() => readManagedQueueArgs(args));
   }
+});
+
+describe("readContainedAgentPlan", () => {
+  const plan = {
+    AIR_MANAGED_PROJECT: `air-${"a".repeat(24)}`,
+    AIR_MANAGED_ORIGIN: "owner/repo",
+    AIR_MANAGED_AGENT_IMAGE: `ghcr.io/maka-raka/air-agent@sha256:${"b".repeat(64)}`,
+  };
+
+  it("reads the verified agent plan identity the supervisor passed", () => {
+    // Act
+    const lock = readContainedAgentPlan({ ...env, ...plan });
+
+    // Assert
+    assert.deepEqual(lock, {
+      project: { name: plan.AIR_MANAGED_PROJECT, repository: "owner/repo" },
+      release: { agent: plan.AIR_MANAGED_AGENT_IMAGE },
+    });
+  });
+
+  it("refuses to start without any part of it", () => {
+    for (const name of Object.keys(plan))
+      assert.throws(() =>
+        readContainedAgentPlan({ ...env, ...plan, [name]: "" }),
+      );
+  });
 });

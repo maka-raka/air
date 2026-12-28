@@ -123,3 +123,31 @@ test("read-only preflight requires both verified images without materializing a 
     /not available by digest/,
   );
 });
+
+test("materializes the plan its renderer gives, still after the same checks", async () => {
+  // Arrange
+  const calls: string[] = [];
+  const contained = new ManagedBrokerSession(
+    async () => {
+      calls.push("inspect");
+      return JSON.stringify([image]);
+    },
+    async () => {
+      calls.push("egress");
+    },
+    (planned) =>
+      JSON.stringify({ name: planned.project.name, contained: true }),
+  );
+
+  // Act
+  const session = await contained.open(lock, base);
+
+  // Assert
+  try {
+    assert.deepEqual(calls, ["egress", "inspect"]);
+    const plan = JSON.parse(await readFile(session.docker.composeFile, "utf8"));
+    assert.deepEqual(plan, { name: lock.project.name, contained: true });
+  } finally {
+    await session.close();
+  }
+});

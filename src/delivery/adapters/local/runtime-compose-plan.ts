@@ -3,9 +3,14 @@ import type { RuntimeLock } from "../../application/setup-runtime.js";
 import { RuntimeRole } from "../../application/supervise-runtime.js";
 import {
   BrokerComposePlan,
+  type AgentPlanLock,
   type AgentSocketMount,
 } from "./broker-compose-plan.js";
-import { ContainedFlag, ContainedPaths } from "./runtime-contained.js";
+import {
+  ContainedAgentPlan,
+  ContainedFlag,
+  ContainedPaths,
+} from "./runtime-contained.js";
 
 type Vars = Readonly<Record<string, string>>;
 export type RuntimeRoleVars = Readonly<Record<RuntimeRole, Vars>>;
@@ -37,6 +42,9 @@ const ContainerSocket = "/run/docker.sock";
 const AnyAddress = "0.0.0.0";
 const LocalAddress = "127.0.0.1";
 const DefaultUiPort = "7420";
+// The image's home is on the read-only root; tools that write there (the
+// Docker CLI's config) get the role's tmpfs instead.
+const ContainedHome = "/tmp";
 const ReadOnly = true;
 const Writable = false;
 
@@ -206,7 +214,7 @@ export class RuntimeComposePlan {
   /** The queue's agent plan: a separate file, since Compose interpolates the
    * per-launch variables in every service. It names the roles' socket
    * volumes as external, so it can never create or replace them. */
-  renderAgent(lock: RuntimeLock): string {
+  renderAgent(lock: AgentPlanLock): string {
     const sockets = [Volume.PushSocket, Volume.CommandSockets];
     return JSON.stringify(
       {
@@ -274,7 +282,9 @@ export class RuntimeComposePlan {
       [
         ...config,
         ...Object.entries(Paths[role]),
+        ...this.agentPlan(role, lock),
         ["AIR_MANAGED_REPOSITORY_ID", String(host.repositoryId)],
+        ["HOME", ContainedHome],
       ].map(([name, value]) => [name, escape(value)]),
     );
     return {
@@ -298,6 +308,16 @@ export class RuntimeComposePlan {
       healthcheck: Healthcheck,
       ...this.access(role, vars, host),
     };
+  }
+
+  // Only the queue starts agents; it renders their plan from these.
+  private agentPlan(role: RuntimeRole, lock: RuntimeLock): [string, string][] {
+    if (role !== RuntimeRole.Queue) return [];
+    return [
+      [ContainedAgentPlan.project, lock.project.name],
+      [ContainedAgentPlan.origin, lock.project.repository],
+      [ContainedAgentPlan.image, lock.release.agent],
+    ];
   }
 
   private access(

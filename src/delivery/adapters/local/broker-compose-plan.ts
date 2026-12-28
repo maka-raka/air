@@ -1,10 +1,17 @@
-import type { RuntimeLock } from "../../application/setup-runtime.js";
+import type { RuntimeProject } from "../../application/setup-runtime.js";
+import type { RuntimeRelease } from "../../application/verify-runtime-release.js";
 
 const ProjectName = /^air-[0-9a-f]{24}$/;
 const AgentImage = /^ghcr\.io\/maka-raka\/air-agent@sha256:[0-9a-f]{64}$/;
 const Repository = /^[a-z0-9-]+\/[a-z0-9][a-z0-9_.-]*$/;
 
 export type AgentSocketMount = Readonly<Record<string, unknown>>;
+
+/** The part of the runtime lock the agent plan is rendered from. */
+export type AgentPlanLock = Readonly<{
+  project: Pick<RuntimeProject, "name" | "repository">;
+  release: Pick<RuntimeRelease, "agent">;
+}>;
 
 /** The host-path socket binds of the current broker-only topology. */
 const HostSocketMounts: readonly AgentSocketMount[] = [
@@ -26,7 +33,7 @@ const HostSocketMounts: readonly AgentSocketMount[] = [
 
 /** Only the broker-only service; never merge with legacy Compose or run directly. */
 export class BrokerComposePlan {
-  render(lock: RuntimeLock): string {
+  render(lock: AgentPlanLock): string {
     return JSON.stringify(
       {
         name: lock.project.name,
@@ -40,7 +47,7 @@ export class BrokerComposePlan {
 
   /** The agent service with the given broker socket mounts. */
   service(
-    lock: RuntimeLock,
+    lock: AgentPlanLock,
     sockets: readonly AgentSocketMount[],
   ): Readonly<Record<string, unknown>> {
     if (
