@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  chmod,
   mkdtemp,
   readdir,
   readFile,
@@ -91,4 +92,34 @@ test("refuses a relative parent", () => {
 
   // Assert
   assert.throws(create, /absolute/);
+});
+
+test("preflight passes on a missing or clean parent and refuses leftovers", async (t) => {
+  // Arrange
+  const root = await parent(t);
+  await chmod(root, 0o700);
+  const stage = new RuntimeSecretStage(root);
+  const missing = new RuntimeSecretStage(join(root, "absent"));
+
+  // Act
+  await missing.requireNoneStaged();
+  await stage.requireNoneStaged();
+  const staged = await stage.stage(roles);
+
+  // Assert
+  await assert.rejects(stage.requireNoneStaged(), /remain/);
+  await staged.remove();
+  await stage.requireNoneStaged();
+});
+
+test("preflight refuses a parent others can read", async (t) => {
+  // Arrange
+  const root = await parent(t);
+  await chmod(root, 0o755);
+
+  // Act
+  const check = new RuntimeSecretStage(root).requireNoneStaged();
+
+  // Assert
+  await assert.rejects(check, /private/);
 });

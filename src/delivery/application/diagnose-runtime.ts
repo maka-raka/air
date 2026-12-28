@@ -4,8 +4,8 @@ export const RuntimeCheck = {
   Host: "host-environment",
   Release: "release-and-project-lock",
   Roles: "role-configuration",
-  State: "trusted-state-paths",
-  Images: "images-and-egress",
+  State: "staged-secrets",
+  Images: "images-egress-and-engine",
   Inventory: "container-inventory",
 } as const;
 export type RuntimeCheck = (typeof RuntimeCheck)[keyof typeof RuntimeCheck];

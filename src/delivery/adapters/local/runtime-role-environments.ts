@@ -5,18 +5,28 @@ import { parseEnv } from "node:util";
 import { readEgressSettings } from "./docker-egress-network.js";
 
 const Identity = ["AIR_REPOSITORY", "AIR_MODE"] as const;
-const Integrity = [
-  "AIR_LITE_TRUSTED_HEAD",
-  "AIR_LITE_INTEGRITY_FILE",
-  "AIR_OPERATOR_PUBLIC_KEY",
-] as const;
+const Integrity = ["AIR_LITE_TRUSTED_HEAD", "AIR_OPERATOR_PUBLIC_KEY"] as const;
 const Accounts = [
   "AIR_OPERATOR_LOGIN",
   "AIR_AGENT_LOGIN",
   "AIR_AGENT_PUBLIC_KEY",
 ] as const;
 const Approval = ["AIR_APPROVER_LOGINS", "AIR_STATE_ANCHORS"] as const;
-const State = ["AIR_STATE_DIR", "AIR_LAUNCH_DIR", "AIR_AUDIT_LOG"] as const;
+/** Host paths of the fork-based runtime. Contained roles get every socket,
+ * state and audit path from the project plan's volumes (ADR-0018). */
+const HostPaths: ReadonlySet<string> = new Set([
+  "AIR_STATE_DIR",
+  "AIR_LAUNCH_DIR",
+  "AIR_AUDIT_LOG",
+  "AIR_LITE_INTEGRITY_FILE",
+  "AIR_PUSH_SOCKET_DIR",
+  "AIR_PUSH_SOCKET_HOST",
+  "AIR_PUSH_INGRESS_DIR",
+  "AIR_PUSH_QUARANTINE_DIR",
+  "AIR_PUSH_APPROVAL_DIR",
+  "AIR_COMMAND_SOCKET_ROOT",
+  "AIR_COMMAND_CONTROL_DIR",
+]);
 export const RuntimeRoleSchema = {
   poller: {
     required: [
@@ -24,7 +34,6 @@ export const RuntimeRoleSchema = {
       ...Integrity,
       ...Accounts,
       ...Approval,
-      ...State,
       "AIR_GITHUB_TOKEN",
       "AIR_OPERATOR_SIGNING_KEY",
       "AIR_AGENT_LAUNCH_PHASES",
@@ -40,10 +49,6 @@ export const RuntimeRoleSchema = {
       "AIR_GITHUB_APP_ID",
       "AIR_GITHUB_APP_INSTALLATION_ID",
       "AIR_GITHUB_APP_PRIVATE_KEY_PEM",
-      "AIR_PUSH_SOCKET_DIR",
-      "AIR_PUSH_INGRESS_DIR",
-      "AIR_PUSH_QUARANTINE_DIR",
-      "AIR_PUSH_APPROVAL_DIR",
     ],
     optional: [],
   },
@@ -56,9 +61,6 @@ export const RuntimeRoleSchema = {
       "AIR_AGENT_COMMAND_REPOSITORY_ID",
       "AIR_AGENT_TOKEN",
       "AIR_AGENT_SIGNING_KEY",
-      "AIR_AUDIT_LOG",
-      "AIR_COMMAND_SOCKET_ROOT",
-      "AIR_COMMAND_CONTROL_DIR",
     ],
     optional: ["AIR_COMMAND_BROKER_MAX", "AIR_RUN_TTL_MS"],
   },
@@ -70,13 +72,9 @@ export const RuntimeRoleSchema = {
       "AIR_CHECKOUT_APP_ID",
       "AIR_CHECKOUT_APP_INSTALLATION_ID",
       "AIR_CHECKOUT_APP_PRIVATE_KEY_PEM",
-      "AIR_PUSH_SOCKET_HOST",
       "AIR_BROKER_DOCKER_SOCKET",
       "AIR_BROKER_EGRESS_NETWORK",
       "AIR_BROKER_EGRESS_PROXY",
-      "AIR_COMMAND_SOCKET_ROOT",
-      "AIR_COMMAND_CONTROL_DIR",
-      "AIR_LAUNCH_DIR",
     ],
     optional: [
       "ANTHROPIC_API_KEY",
@@ -91,7 +89,6 @@ export const RuntimeRoleSchema = {
       ...Identity,
       ...Accounts,
       "AIR_OPERATOR_PUBLIC_KEY",
-      ...State,
       "AIR_UI_TOKEN",
       "AIR_UI_HOST",
     ],
@@ -139,6 +136,10 @@ function validateRole(role: Role, env: Vars, repository: string): void {
     ...RuntimeRoleSchema[role].required,
     ...RuntimeRoleSchema[role].optional,
   ]);
+  if (Object.keys(env).some((key) => HostPaths.has(key)))
+    throw new Error(
+      `Remove host paths from ${role} environment; contained roles use the project's volumes`,
+    );
   if (Object.keys(env).some((key) => !allowed.has(key)))
     throw new Error(`Unexpected variable in ${role} environment`);
   for (const key of RuntimeRoleSchema[role].required) value(env, key);
@@ -158,7 +159,6 @@ export class RuntimeRoleEnvironments {
     }
     if (!Commit.test(poller.AIR_LITE_TRUSTED_HEAD))
       throw new Error("Invalid trusted baseline SHA");
-    absolute(poller.AIR_LITE_INTEGRITY_FILE);
     for (const field of Accounts) {
       same(poller[field], command[field], field);
       same(poller[field], ui[field], field);
@@ -215,42 +215,6 @@ export class RuntimeRoleEnvironments {
       !queue.CLAUDE_CODE_OAUTH_TOKEN?.trim()
     )
       throw new Error("Missing queue model credential");
-    same(
-      join(absolute(push.AIR_PUSH_SOCKET_DIR), "push.sock"),
-      absolute(queue.AIR_PUSH_SOCKET_HOST),
-      "push socket",
-    );
-    for (const field of ["AIR_COMMAND_SOCKET_ROOT", "AIR_COMMAND_CONTROL_DIR"])
-      same(absolute(command[field]), absolute(queue[field]), field);
-    for (const field of State)
-      same(absolute(poller[field]), absolute(ui[field]), field);
-    same(
-      absolute(poller.AIR_LAUNCH_DIR),
-      absolute(queue.AIR_LAUNCH_DIR),
-      "launch queue",
-    );
-    distinct(
-      [poller.AIR_AUDIT_LOG, absolute(command.AIR_AUDIT_LOG)],
-      "audit files",
-    );
-    const roots = [
-      push.AIR_PUSH_SOCKET_DIR,
-      push.AIR_PUSH_INGRESS_DIR,
-      push.AIR_PUSH_QUARANTINE_DIR,
-      push.AIR_PUSH_APPROVAL_DIR,
-      command.AIR_COMMAND_SOCKET_ROOT,
-      command.AIR_COMMAND_CONTROL_DIR,
-      queue.AIR_LAUNCH_DIR,
-    ].map(absolute);
-    for (const root of roots) {
-      if (
-        roots.filter((other) => other === root || other.startsWith(root + sep))
-          .length !== 1
-      )
-        throw new Error(
-          "Trusted socket and queue directories must be separate",
-        );
-    }
     return {
       repository,
       repositoryId: Number(repositoryId),

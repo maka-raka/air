@@ -6,9 +6,10 @@ import { RuntimeControlChannel } from "../adapters/local/runtime-control-channel
 import { RunManagedRuntime } from "../application/run-managed-runtime.js";
 import { RuntimeRole } from "../application/supervise-runtime.js";
 import { FileRuntimeOwnership } from "../adapters/local/file-runtime-ownership.js";
-import { RuntimePilotPaths } from "../adapters/local/runtime-pilot-paths.js";
 import {
   ContainedRuntimeProject,
+  requireEngineSocket,
+  requireNoStagedSecrets,
   type PreparedProject,
 } from "./contained-runtime-project.js";
 import { RuntimePilotAdmission } from "./runtime-pilot-admission.js";
@@ -36,22 +37,21 @@ export async function checkRuntimeUp(args: readonly string[]): Promise<string> {
   if (flag !== Check || rest.length > 0) throw new Error(Usage);
   if (!path || !commit) throw new Error(Usage);
   if (!directory || !Commit.test(commit)) throw new Error(Usage);
+  const { checkout, home, path: hostPath } = await readPilotHost();
   const roles = new RuntimeRoleEnvironments();
-  const host = new ManagedBrokerSession();
+  const session = new ManagedBrokerSession();
   await new CheckRuntimeStart(
     planRuntimeRelease,
-    (dir, repository) => roles.read(dir, process.cwd(), repository),
+    (dir, repository) => roles.read(dir, checkout, repository),
     async (lock, settings) => {
-      const options = {
-        ...settings,
-        path: required(process.env, "PATH"),
-        home: required(process.env, "HOME"),
-      };
-      await host.checkBoth(lock, options);
+      const options = { ...settings, path: hostPath, home };
+      await requireNoStagedSecrets(home, settings.repositoryId);
+      await session.checkBoth(lock, options);
+      await requireEngineSocket(lock, options);
       await new DockerRuntimeInventory(options).requireEmpty();
     },
   ).run(path, commit, directory);
-  return "Runtime preflight passed: release, local role configuration, images, agent egress and empty scoped container inventory. No services started; live repository identity, credentials, host acceptance and service health remain required.";
+  return "Runtime preflight passed: release, local role configuration, no staged secrets, images, agent egress, engine socket and empty scoped container inventory. No services started; live repository identity, credentials, host acceptance and service health remain required.";
 }
 
 export function readPilotArgs(args: readonly string[]) {
@@ -199,34 +199,6 @@ export async function startRuntimePilot(
     await channel.close();
   }
   return "AIR pilot stopped cleanly; no containers, volumes or persistent state removed.";
-}
-
-export async function verifyPilotPaths(
-  snapshot: Snapshot,
-  checkout: string,
-): Promise<void> {
-  const poller = snapshot.environment(RuntimeRole.Poller);
-  const push = snapshot.environment(RuntimeRole.Push);
-  const command = snapshot.environment(RuntimeRole.Command);
-  await new RuntimePilotPaths(checkout).verify(
-    [
-      required(poller, "AIR_STATE_DIR"),
-      required(poller, "AIR_LAUNCH_DIR"),
-      required(push, "AIR_PUSH_INGRESS_DIR"),
-      required(push, "AIR_PUSH_QUARANTINE_DIR"),
-      required(push, "AIR_PUSH_APPROVAL_DIR"),
-    ],
-    [
-      required(push, "AIR_PUSH_SOCKET_DIR"),
-      required(command, "AIR_COMMAND_SOCKET_ROOT"),
-      required(command, "AIR_COMMAND_CONTROL_DIR"),
-    ],
-    [
-      required(poller, "AIR_AUDIT_LOG"),
-      required(command, "AIR_AUDIT_LOG"),
-      required(poller, "AIR_LITE_INTEGRITY_FILE"),
-    ],
-  );
 }
 
 export async function runRuntimeUp(args: readonly string[]): Promise<string> {

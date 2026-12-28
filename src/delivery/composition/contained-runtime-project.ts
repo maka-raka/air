@@ -10,6 +10,7 @@ import {
   type RuntimeRoleVars,
 } from "../adapters/local/runtime-compose-plan.js";
 import { RuntimeSecretStage } from "../adapters/local/runtime-secret-stage.js";
+import { FileRuntimeOwnership } from "../adapters/local/file-runtime-ownership.js";
 import type { RuntimeRoleEnvironments } from "../adapters/local/runtime-role-environments.js";
 
 type Snapshot = Awaited<ReturnType<RuntimeRoleEnvironments["snapshot"]>>;
@@ -99,4 +100,31 @@ export class ContainedRuntimeProject {
       [RuntimeRole.Queue]: env(RuntimeRole.Queue),
     };
   }
+}
+
+/** Preflight, starts nothing: no staged secrets remain from a run that did
+ * not stop cleanly. They hold credentials; the operator removes them. */
+export function requireNoStagedSecrets(
+  home: string,
+  repositoryId: number,
+): Promise<void> {
+  const ownership = new FileRuntimeOwnership(home, repositoryId);
+  return new RuntimeSecretStage(
+    ownership.stagingDirectory(),
+  ).requireNoneStaged();
+}
+
+/** Preflight, starts nothing beyond a throwaway probe container: the queue
+ * will reach the engine's socket from the verified runtime image. */
+export async function requireEngineSocket(
+  lock: RuntimeLock,
+  host: Host,
+): Promise<void> {
+  await new DockerEngineSocketProbe({
+    dockerSocket: host.dockerSocket,
+    engineSocket: EngineSocket,
+    image: lock.release.runtime,
+    path: host.path,
+    home: host.home,
+  }).group();
 }
