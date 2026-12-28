@@ -121,6 +121,12 @@ Split across the macOS VM boundary, these fail the same way the agent's sockets 
 
 4. **Lifecycle adapters.** `ContainerRuntimeServices` (Compose start with health wait, stop requiring exit 0, never kill) and `RuntimeSecretStage`. Check how the queue reaches the engine's Docker socket as the runtime user on each host type, including the socket's group on Docker Desktop. A credential-free CI smoke test starts the whole project with fixture roles.
 5. **Switch.** `air up --pilot`, `air up --check` and `air doctor --runtime` use the container topology. Role-file paths become volume names. The fork-based path and the host-side socket checks are removed. Docs are updated.
+
+   **Done** in [#239](https://github.com/maka-raka/air/pull/239), [#240](https://github.com/maka-raka/air/pull/240), [#241](https://github.com/maka-raka/air/pull/241), [#242](https://github.com/maka-raka/air/pull/242) and the fork removal that follows them. Two implementation details came out of this step:
+   - The host can't reach the command control socket on a volume. So the contained queue seals command provisioning itself on its clean stop. A failed seal fails that stop, and the brokers are retained as before.
+   - Docker Desktop refuses to mount files beneath a host directory that was removed and recreated under the same name. Secrets are therefore staged under the persistent `~/.air-managed-runtime` root, not the per-run lock directory.
+
+   `docker/runtime/contained-project-smoke.sh` runs the supervisor's side in both native Docker CI jobs: staging, the real roles plan, the real push broker, secret mounts, removal and a SIGTERM stop. The other roles need live credentials, so step 6 covers them.
 6. **Acceptance:** repeat the whole operator runbook (`security-hardening-sprint.md`) on Docker Desktop and on Linux. Record the results in #195 and #112.
 
 Each slice keeps `air up --check`, `air doctor --runtime` and the CI smoke tests in step with the new topology.

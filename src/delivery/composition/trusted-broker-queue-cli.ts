@@ -96,8 +96,6 @@ async function main(): Promise<void> {
   );
   await channel.run(async () => {
     const managed = readManagedQueueArgs(channel.args);
-    if (channel.supervised && !managed)
-      throw new Error("Supervised queue requires verified managed release");
     if (channel.contained && managed)
       throw new Error("Contained queue takes no manifest");
     const env = await channel.environment();

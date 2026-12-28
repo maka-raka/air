@@ -129,9 +129,11 @@ and not writable by others):
 air setup --roles /absolute/private/air-roles
 ```
 
-This creates the five schema-derived role files (0600) and their separate
-private state, launch, integrity and broker directories (0700). The local
-credential-free origin is only a repository hint. Shared paths, lite mode,
+This creates the five schema-derived role files (0600) in a new private
+directory (0700). The role files hold no host paths: the contained roles keep
+their sockets, state, audit and integrity checkpoint on the project's named
+Docker volumes ([ADR-0018](../architecture/adr/0018-containerized-trusted-runtime.md)).
+The local credential-free origin is only a repository hint. Lite mode,
 required state anchors and localhost UI binding are prefilled. Repository
 IDs, logins, signing material, tokens, approved baseline, launch phases,
 Docker socket, egress settings and other required values must be filled
@@ -143,8 +145,7 @@ Existing directories (even empty ones), symlinks, overlapping checkout
 paths and unsafe parents are refused. No existing files are replaced or
 read and no credentials are generated, copied or printed. If creation is
 interrupted, the incomplete root is retained; inspect it manually and
-choose a new root rather than overwriting. Keep paths short enough for the
-host's Unix socket limits. This step creates no runtime lock, pulls no image,
+choose a new root rather than overwriting. This step creates no runtime lock, pulls no image,
 and does not run Docker or authorize a pilot.
 
 ### Prepare a project-local runtime lock
@@ -225,18 +226,25 @@ Required role groups (in addition to repository and mode):
 
 | Role | Required configuration |
 | --- | --- |
-| poller | `AIR_GITHUB_TOKEN`, `AIR_OPERATOR_SIGNING_KEY`, operator/agent logins and public keys, approvers, `AIR_STATE_ANCHORS=require`, trusted baseline and checkpoint path, state/launch/audit paths, `AIR_AGENT_LAUNCH_PHASES` |
-| push | push read token, publisher App ID/installation/private key, `AIR_PUSH_REPOSITORY_ID`, operator public key, trusted baseline/checkpoint path, socket/ingress/quarantine/approval directories |
-| command | agent token/signing key, operator/agent logins and public keys, approvers, `AIR_STATE_ANCHORS=require`, trusted baseline/checkpoint, `AIR_AGENT_COMMAND_REPOSITORY_ID`, command/control roots, separate audit log |
-| queue | independent checkout App ID/installation/private key and repository ID, agent login, push socket host, command/control roots, launch directory, explicit local Docker socket, agent egress network/proxy, model credential |
-| ui | read-only UI token, operator/agent logins and public keys, poller state/launch/audit paths, `AIR_UI_HOST=127.0.0.1` |
+| poller | `AIR_GITHUB_TOKEN`, `AIR_OPERATOR_SIGNING_KEY`, operator/agent logins and public keys, approvers, `AIR_STATE_ANCHORS=require`, trusted baseline, `AIR_AGENT_LAUNCH_PHASES` |
+| push | push read token, publisher App ID/installation/private key, `AIR_PUSH_REPOSITORY_ID`, operator public key, trusted baseline |
+| command | agent token/signing key, operator/agent logins and public keys, approvers, `AIR_STATE_ANCHORS=require`, trusted baseline, `AIR_AGENT_COMMAND_REPOSITORY_ID` |
+| queue | independent checkout App ID/installation/private key and repository ID, agent login, the host's Docker client socket, agent egress network/proxy, model credential |
+| ui | read-only UI token, operator/agent logins and public keys, `AIR_UI_HOST=127.0.0.1` |
+
+Socket, state, launch, audit and checkpoint paths are not configured: the
+project plan maps them to volumes. A role file that still sets one of them is
+refused; remove those lines.
 
 Variable names and optional settings are defined precisely by
 `RuntimeRoleEnvironments` in the local adapter. The check rejects role
 credential reuse, incompatible repository IDs, mismatched common settings,
-overlapping socket/queue roots, or a non-local UI binding. It also verifies
-the release, local runtime lock, both local image digests and the configured
-agent egress topology on the selected daemon. Pull approved image digests
+host paths or a non-local UI binding. It also verifies the release, local
+runtime lock, both local image digests, the configured agent egress topology
+on the selected daemon and, with a throwaway container from the runtime image,
+that the engine socket is reachable as the queue will use it. It refuses
+staged secrets left in `~/.air-managed-runtime` by a run that did not stop
+cleanly. Pull approved image digests
 explicitly first; the check does not build, pull, start or stop services.
 
 A successful result is **not live admission**: service-specific parsing,
@@ -256,8 +264,9 @@ air doctor --runtime air-images.json "$COMMIT" /absolute/private/air-roles
 
 It checks the same operator home and PATH constraints as pilot startup, verifies
 release provenance and the project lock, reads the five role files separately,
-checks trusted external paths, then inspects the local pinned images, egress
-configuration and scoped container inventory. Invalid prerequisites skip
+checks that no staged secrets remain from an earlier run (`staged-secrets`),
+then inspects the local pinned images, egress configuration, engine socket
+(`images-egress-and-engine`) and scoped container inventory. Invalid prerequisites skip
 dependent checks; independent state, image and inventory probes report their
 own results. Any failure or skipped check exits nonzero. Output is fixed
 diagnostic text, not raw errors, credentials or environment dumps.
@@ -283,16 +292,31 @@ If intake termination or inventory is unconfirmed, the supervisor refuses
 to stop the remaining brokers. It never kills agent containers or removes
 state. Partial startup before the queue is created needs no queue drain.
 
-The trusted process factory now selects five fixed installed entrypoints and
-passes only the validated snapshot for the corresponding role plus explicit
-PATH and HOME. No shell, inherited Node flags, combined env files, or target
-checkout `.env.air` are used. Child output is not forwarded; readiness uses a
-private IPC message after the push/control socket or UI listener binds, or
-a successful queue/poll round. This is a service readiness signal, not proof
-of overall host acceptance or authorization. The queue requires managed release
-verification. Timeout or unknown termination is an error, never a forced kill.
-Intake roles abort on loss of the parent IPC connection; support roles are not
-signalled solely because that connection is lost.
+The five roles run as one Compose project per repository, from the verified,
+digest-pinned runtime image
+([ADR-0018](../architecture/adr/0018-containerized-trusted-runtime.md)). The
+host keeps only the `air` CLI: release verification, admission, the ownership
+lock, the supervisor and the private control socket. After admission the
+supervisor:
+
+- finds the engine socket's group with a throwaway container, for the queue;
+- stages each role's credentials as Compose secret files in a fresh
+  `air-secrets-*` directory under the private `~/.air-managed-runtime` root;
+- renders the project plan beside them. Every role is read-only, drops all
+  capabilities and gets only its own volumes and secrets. Only the queue gets
+  the Docker socket, and the console is published on `127.0.0.1` only.
+
+A one-shot `volume-init` service gives each fresh volume to the runtime user.
+Each role then starts with `--no-deps --pull never`; readiness is the role's
+healthcheck, which passes after the socket or listener binds or a queue or
+poll round succeeds. A stop is SIGTERM followed by a confirmed exit 0, never a
+kill. The staged secrets are removed once the queue is ready, when the start
+is refused, or when the pilot stops. Agents mount only the push socket and
+their own issue's command socket, as read-only volume subpaths.
+
+Do not remove `~/.air-managed-runtime`. Docker Desktop keeps a stale view of
+a directory that was removed and recreated under the same name, and then
+refuses to mount the secret files beneath it until Docker Desktop restarts.
 
 The managed runtime use case now holds one private ownership directory per
 immutable repository ID under the operator's canonical home, before admission
@@ -325,19 +349,18 @@ production credentials. The runtime re-verifies the configuration under the
 ownership lock, checks repository identity and privacy with each role's token,
 checks distinct operator/agent/approver identities, and verifies the scoped
 publisher and checkout App token profiles. PAT scope restrictions must still
-be checked independently. Trusted state directories must be canonical, owned,
-mode 0700, outside the target checkout; broker roots must initially be empty
-and existing audit/checkpoint files private regular files. The poller must
-report readiness before queue dispatch; the broker independently enforces
-integrity before provisioning.
+be checked independently. The project's volumes outlive the pilot; removing
+them is a separate, explicit operator step. The poller must report readiness
+before queue dispatch; the broker independently enforces integrity before
+provisioning.
 
-The foreground command starts trusted host workers and isolated Docker agents.
-Ctrl+C requests graceful shutdown. Command provisioning is sealed before drain
-inventory is trusted; unresolved launch evidence prevents broker shutdown and
-ownership release. Inspect ambiguous state manually; never force-delete the
-lock. Detached start is not implemented. Do not invoke internal supervised
-workers manually or interpret automated tests as actual Docker Desktop
-acceptance.
+The foreground command starts the contained roles and isolated Docker agents.
+Ctrl+C requests graceful shutdown. On its clean stop the contained queue seals
+command provisioning before the supervisor trusts the drain inventory;
+unresolved launch evidence prevents broker shutdown and ownership release.
+Inspect ambiguous state manually; never force-delete the lock. Detached start
+is not implemented. Do not start the role containers with Compose yourself or
+interpret automated tests as actual Docker Desktop acceptance.
 
 ### Credential-free inventory smoke test
 

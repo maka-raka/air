@@ -4,22 +4,18 @@ import {
   ContainedPaths,
 } from "../adapters/local/runtime-contained.js";
 import { RuntimeSecretDirectory } from "../adapters/local/runtime-secret-directory.js";
-import { RuntimeReadyMessage } from "../adapters/local/runtime-service-process.js";
 import { RuntimeRole } from "../application/supervise-runtime.js";
 
 export { ContainedFlag, ContainedPaths };
-export const SupervisedFlag = "--supervised";
 
 const PrivateFile = 0o600;
 const CreateOnly = "wx";
 
-/** The supervised marker is accepted only with a parent IPC channel. No
- * environment file discovery or secret exchange happens through IPC. A
- * contained role (ADR-0018) is stopped by SIGTERM and reports readiness
- * through its marker; its credentials come from the secrets directory. */
+/** A contained role (ADR-0018) is stopped by SIGTERM and reports readiness
+ * through its marker; its credentials come from the secrets directory.
+ * Without the flag a role runs standalone, configured by its environment. */
 export class RuntimeWorkerChannel {
   readonly args: readonly string[];
-  readonly supervised: boolean;
   readonly contained: boolean;
   readonly signal: AbortSignal;
   readonly repositoryId?: number;
@@ -31,10 +27,7 @@ export class RuntimeWorkerChannel {
     args: readonly string[],
     private readonly paths: ContainedPaths = ContainedPaths,
   ) {
-    this.supervised = args[0] === SupervisedFlag;
     this.contained = args[0] === ContainedFlag;
-    if (this.supervised && !process.send)
-      throw new Error("Supervised service requires a parent IPC channel");
     if (this.contained && existsSync(paths.ready))
       throw new Error("Contained service found a stale readiness marker");
     this.repositoryId = this.managed ? this.readRepositoryId() : undefined;
@@ -44,14 +37,11 @@ export class RuntimeWorkerChannel {
     const stop = () => this.controller.abort();
     process.once("SIGINT", stop);
     process.once("SIGTERM", stop);
-    // Stop intake on loss of supervisor; keep brokers serving existing agents.
-    const intake = role === RuntimeRole.Poller || role === RuntimeRole.Queue;
-    if (this.supervised && intake) process.once("disconnect", stop);
   }
 
-  /** Started by the managed runtime, as a host process or a container. */
+  /** Started by the managed runtime as a contained role. */
   get managed(): boolean {
-    return this.supervised || this.contained;
+    return this.contained;
   }
 
   /** The role's configuration source. A secret must not also be set in the
@@ -68,25 +58,18 @@ export class RuntimeWorkerChannel {
     const value = process.env.AIR_MANAGED_REPOSITORY_ID ?? "";
     const id = Number(value);
     if (!/^[1-9][0-9]*$/.test(value) || !Number.isSafeInteger(id))
-      throw new Error("Supervised service requires verified repository ID");
+      throw new Error("Contained service requires verified repository ID");
     return id;
   }
 
   async run(work: () => Promise<void>): Promise<void> {
-    try {
-      await work();
-    } finally {
-      if (this.supervised && process.connected) process.disconnect?.();
-    }
+    await work();
   }
 
   ready(): void {
-    if (!this.managed || this.announced) return;
+    if (!this.contained || this.announced) return;
     if (this.signal.aborted) return;
-    if (this.contained) return this.markReady();
-    if (!process.connected) return;
-    this.announced = true;
-    process.send?.(RuntimeReadyMessage, () => undefined);
+    this.markReady();
   }
 
   // A marker that can't be written leaves the role unhealthy; stop instead

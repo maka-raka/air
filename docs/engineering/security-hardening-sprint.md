@@ -141,6 +141,12 @@ read-only trusted consumers must be able to read the same directory as the
 same OS user (mount the directory, not the atomically replaced file, if using
 containers). Never expose this directory or the operator key to agents.
 
+With the managed pilot (`air up --pilot`), skip the directory and the
+`AIR_LITE_INTEGRITY_FILE` export: the checkpoint lives on the project's
+`integrity` volume, written by the poller and mounted read-only in the brokers
+([ADR-0018](../architecture/adr/0018-containerized-trusted-runtime.md)). Set
+the mode, baseline and operator public key in the role files.
+
 AIR checks the immutable repository ID, main ref and exact first-parent
 transitions against merged PRs merged by the single configured human approver.
 Use squash or merge commits; multi-commit rebase is intentionally not supported.
