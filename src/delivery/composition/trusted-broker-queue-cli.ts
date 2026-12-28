@@ -7,8 +7,14 @@ import {
   absolutePath,
   readBrokerAgentBaseConfig,
 } from "./trusted-broker-agent-cli.js";
-import { requireSeparateControlRoot } from "../adapters/local/command-broker-control.js";
+import {
+  CommandBrokerControlClient,
+  requireSeparateControlRoot,
+} from "../adapters/local/command-broker-control.js";
 import { ManagedBrokerSession } from "../adapters/local/managed-broker-session.js";
+import type { AgentPlanLock } from "../adapters/local/broker-compose-plan.js";
+import { RuntimeComposePlan } from "../adapters/local/runtime-compose-plan.js";
+import { ContainedAgentPlan } from "../adapters/local/runtime-contained.js";
 import { planRuntimeRelease } from "./runtime-release-cli.js";
 import { composeTrustedBrokerQueue } from "./trusted-broker-queue-runtime.js";
 
@@ -49,6 +55,40 @@ export function readManagedQueueArgs(args: readonly string[]) {
   return { manifest, commit };
 }
 
+/** A contained queue has no manifest or checkout (ADR-0018): the supervisor
+ * passes the verified lock's agent plan identity in its environment. */
+export function readContainedAgentPlan(env: Env): AgentPlanLock {
+  return {
+    project: {
+      name: required(env, ContainedAgentPlan.project),
+      repository: required(env, ContainedAgentPlan.origin),
+    },
+    release: { agent: required(env, ContainedAgentPlan.image) },
+  };
+}
+
+type QueueConfig = ReturnType<typeof readBrokerQueueConfig>;
+type ManagedArgs = ReturnType<typeof readManagedQueueArgs>;
+
+// Contained agents reach the brokers' socket volumes by subpath; a
+// supervised host queue bind-mounts the host sockets.
+async function openSession(
+  channel: RuntimeWorkerChannel,
+  managed: ManagedArgs,
+  env: Env,
+  config: QueueConfig,
+) {
+  if (channel.contained)
+    return new ManagedBrokerSession(undefined, undefined, (lock) =>
+      new RuntimeComposePlan().renderAgent(lock),
+    ).open(readContainedAgentPlan(env), config.docker);
+  if (!managed) return null;
+  return new ManagedBrokerSession().open(
+    await planRuntimeRelease(managed.manifest, managed.commit),
+    config.docker,
+  );
+}
+
 async function main(): Promise<void> {
   const channel = new RuntimeWorkerChannel(
     RuntimeRole.Queue,
@@ -56,28 +96,37 @@ async function main(): Promise<void> {
   );
   await channel.run(async () => {
     const managed = readManagedQueueArgs(channel.args);
-    if (channel.managed && !managed)
+    if (channel.supervised && !managed)
       throw new Error("Supervised queue requires verified managed release");
-    const config = readBrokerQueueConfig(await channel.environment());
-    const session = managed
-      ? await new ManagedBrokerSession().open(
-          await planRuntimeRelease(managed.manifest, managed.commit),
-          config.docker,
-        )
-      : null;
+    if (channel.contained && managed)
+      throw new Error("Contained queue takes no manifest");
+    const env = await channel.environment();
+    const config = readBrokerQueueConfig(env);
+    const session = await openSession(channel, managed, env, config);
     try {
       await runQueue(
         session ? { ...config, docker: session.docker } : config,
         channel,
       );
+      if (channel.contained) await sealForDrain(config);
     } finally {
       await session?.close();
     }
   });
 }
 
+// The host can't reach the control socket on a volume, so the contained
+// queue seals provisioning itself after its last round. A failed seal fails
+// the stop, and the supervisor then retains the brokers.
+async function sealForDrain(config: QueueConfig): Promise<void> {
+  await new CommandBrokerControlClient(
+    config.commandControlDir,
+    config.docker.repositoryId,
+  ).sealForDrain();
+}
+
 async function runQueue(
-  config: ReturnType<typeof readBrokerQueueConfig>,
+  config: QueueConfig,
   channel: RuntimeWorkerChannel,
 ): Promise<void> {
   const dispatcher = composeTrustedBrokerQueue(config);

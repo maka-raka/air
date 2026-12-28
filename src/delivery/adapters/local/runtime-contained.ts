@@ -8,3 +8,11 @@ export const ContainedPaths = {
   secrets: "/run/secrets",
 } as const;
 export type ContainedPaths = Readonly<{ ready: string; secrets: string }>;
+
+/** The variables a contained queue renders its agent plan from. The
+ * supervisor sets them from the verified lock; the queue has no manifest. */
+export const ContainedAgentPlan = {
+  project: "AIR_MANAGED_PROJECT",
+  origin: "AIR_MANAGED_ORIGIN",
+  image: "AIR_MANAGED_AGENT_IMAGE",
+} as const;

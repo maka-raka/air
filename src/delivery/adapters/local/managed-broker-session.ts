@@ -4,7 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { RuntimeLock } from "../../application/setup-runtime.js";
-import { BrokerComposePlan } from "./broker-compose-plan.js";
+import {
+  BrokerComposePlan,
+  type AgentPlanLock,
+} from "./broker-compose-plan.js";
 import type { BrokerAgentDockerOptions } from "./docker-broker-agent-runtime.js";
 import { requireInternalNetwork } from "./docker-egress-network.js";
 import { EgressProfile } from "./egress-connect-proxy.js";
@@ -21,6 +24,7 @@ type Host = Pick<
 >;
 type Inspect = (args: string[], env: NodeJS.ProcessEnv) => Promise<string>;
 type CheckNetwork = (base: Host) => Promise<void>;
+type RenderPlan = (lock: AgentPlanLock) => string;
 const exec = promisify(execFile);
 const LocalTimeoutMs = 15_000;
 
@@ -47,10 +51,12 @@ export class ManagedBrokerSession {
   constructor(
     private readonly readImage: Inspect = inspect,
     private readonly checkEgress: CheckNetwork = checkNetwork,
+    private readonly renderPlan: RenderPlan = (lock) =>
+      new BrokerComposePlan().render(lock),
   ) {}
 
   async open(
-    lock: RuntimeLock,
+    lock: AgentPlanLock,
     base: Base,
   ): Promise<Readonly<{ docker: Base; close(): Promise<void> }>> {
     const plan = await this.checkAgent(lock, base);
@@ -73,12 +79,12 @@ export class ManagedBrokerSession {
     await this.requireLocalImage(lock.release.runtime, base);
   }
 
-  private async checkAgent(lock: RuntimeLock, base: Host): Promise<string> {
+  private async checkAgent(lock: AgentPlanLock, base: Host): Promise<string> {
     if (base.repository.toLowerCase() !== lock.project.repository)
       throw new Error(
         "Runtime project origin differs from trusted repository configuration",
       );
-    const plan = new BrokerComposePlan().render(lock);
+    const plan = this.renderPlan(lock);
     await this.checkEgress(base);
     await this.requireLocalImage(lock.release.agent, base);
     return plan;

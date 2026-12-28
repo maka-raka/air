@@ -98,6 +98,7 @@ describe("DockerBrokerAgentRuntime", () => {
           AIR_BROKER_EGRESS_PROXY: options.egressProxy,
           AIR_PUSH_SOCKET_HOST: options.pushSocket,
           AIR_AGENT_COMMAND_SOCKET_HOST: options.commandSocket,
+          AIR_AGENT_ISSUE: "7",
           ANTHROPIC_API_KEY: "model-key",
           CLAUDE_CODE_OAUTH_TOKEN: "",
         },
