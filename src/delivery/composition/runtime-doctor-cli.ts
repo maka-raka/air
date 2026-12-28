@@ -9,7 +9,11 @@ import { RuntimeRoleEnvironments } from "../adapters/local/runtime-role-environm
 import { ManagedBrokerSession } from "../adapters/local/managed-broker-session.js";
 import { DockerRuntimeInventory } from "../adapters/local/docker-runtime-inventory.js";
 import { planRuntimeRelease } from "./runtime-release-cli.js";
-import { readPilotHost, verifyPilotPaths } from "./runtime-up-cli.js";
+import { readPilotHost } from "./runtime-up-cli.js";
+import {
+  requireEngineSocket,
+  requireNoStagedSecrets,
+} from "./contained-runtime-project.js";
 
 export const RuntimeDoctorFlag = "--runtime";
 const Usage =
@@ -33,9 +37,9 @@ const Advice: Readonly<Record<RuntimeCheck, string>> = {
   [RuntimeCheck.Roles]:
     "Check the five separate owned 0600 role files in an external 0700 directory; verify required variables and shared settings.",
   [RuntimeCheck.State]:
-    "Check private canonical state directories, distinct audit/checkpoint files and empty broker roots; reconcile retained state.",
+    "Check that the private ~/.air-managed-runtime root is owned and 0700, and remove any air-secrets-* directory left by a run that did not stop cleanly.",
   [RuntimeCheck.Images]:
-    "Check the explicit local Docker daemon, both approved image digests and the configured isolated agent egress network.",
+    "Check the explicit local Docker daemon, both approved image digests, the configured isolated agent egress network and that the engine socket is reachable from the runtime image.",
   [RuntimeCheck.Inventory]:
     "Inspect the selected daemon for retained repository-scoped containers or unavailable inventory; reconcile manually.",
 };
@@ -73,13 +77,17 @@ export async function runRuntimeDoctor(args: readonly string[]) {
     release: ({ path, commit }) => planRuntimeRelease(path, commit),
     roles: ({ directory }, lock, host) =>
       roles.snapshot(directory, host.checkout, lock.project.repository),
-    state: (snapshot, host) => verifyPilotPaths(snapshot, host.checkout),
-    images: (lock, snapshot, host) =>
-      session.checkBoth(lock, {
+    state: (snapshot, host) =>
+      requireNoStagedSecrets(host.home, snapshot.settings.repositoryId),
+    images: async (lock, snapshot, host) => {
+      const options = {
         ...snapshot.settings,
         path: host.path,
         home: host.home,
-      }),
+      };
+      await session.checkBoth(lock, options);
+      await requireEngineSocket(lock, options);
+    },
     inventory: (snapshot, host) =>
       new DockerRuntimeInventory({
         ...snapshot.settings,

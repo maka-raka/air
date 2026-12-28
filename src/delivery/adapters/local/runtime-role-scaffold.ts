@@ -11,21 +11,9 @@ const Parent = "..";
 const Existing = "EEXIST";
 const Missing = "ENOENT";
 const Repository = /^[a-z0-9-]+\/[a-z0-9][a-z0-9_.-]*$/;
-const Layout = {
-  State: "state",
-  Launch: "launch",
-  Integrity: "integrity",
-  Push: "push-socket",
-  Ingress: "ingress",
-  Quarantine: "quarantine",
-  Approval: "approval",
-  Command: "command-sockets",
-  Control: "command-control",
-} as const;
 type Role = keyof typeof RuntimeRoleSchema;
 const Roles = Object.keys(RuntimeRoleSchema) as Role[];
 const Queue: Role = "queue";
-const Command: Role = "command";
 const ModelKeys = ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"] as const;
 
 function contains(directory: string, path: string): boolean {
@@ -55,7 +43,7 @@ export class RuntimeRoleScaffold implements RuntimeRoleScaffoldPort {
       throw new Error("Invalid repository hint");
     const files = Roles.map((role) => ({
       name: role + ".env",
-      content: this.render(role, directory, repository),
+      content: this.render(role, repository),
     }));
     try {
       await mkdir(directory, { mode: DirectoryMode });
@@ -66,11 +54,6 @@ export class RuntimeRoleScaffold implements RuntimeRoleScaffoldPort {
     }
     try {
       await this.requirePrivateDirectory(directory);
-      for (const name of Object.values(Layout)) {
-        const path = join(directory, name);
-        await mkdir(path, { mode: DirectoryMode });
-        await this.requirePrivateDirectory(path);
-      }
       for (const file of files) {
         const path = join(directory, file.name);
         await writeFile(path, file.content, { flag: "wx", mode: FileMode });
@@ -115,40 +98,19 @@ export class RuntimeRoleScaffold implements RuntimeRoleScaffoldPort {
       throw new Error("Role directory must be private");
   }
 
-  private defaults(
-    directory: string,
-    repository: string,
-    role: Role,
-  ): Readonly<Record<string, string>> {
+  // Contained roles get every socket, state and audit path from the
+  // project's volumes (ADR-0018); the role files hold no host paths.
+  private defaults(repository: string): Readonly<Record<string, string>> {
     return {
       AIR_REPOSITORY: repository,
       AIR_MODE: "lite",
       AIR_STATE_ANCHORS: "require",
       AIR_UI_HOST: "127.0.0.1",
-      AIR_LITE_INTEGRITY_FILE: join(
-        directory,
-        Layout.Integrity,
-        "checkpoint.json",
-      ),
-      AIR_STATE_DIR: join(directory, Layout.State),
-      AIR_LAUNCH_DIR: join(directory, Layout.Launch),
-      AIR_AUDIT_LOG: join(
-        directory,
-        Layout.State,
-        role === Command ? "command.jsonl" : "poller.jsonl",
-      ),
-      AIR_PUSH_SOCKET_DIR: join(directory, Layout.Push),
-      AIR_PUSH_SOCKET_HOST: join(directory, Layout.Push, "push.sock"),
-      AIR_PUSH_INGRESS_DIR: join(directory, Layout.Ingress),
-      AIR_PUSH_QUARANTINE_DIR: join(directory, Layout.Quarantine),
-      AIR_PUSH_APPROVAL_DIR: join(directory, Layout.Approval),
-      AIR_COMMAND_SOCKET_ROOT: join(directory, Layout.Command),
-      AIR_COMMAND_CONTROL_DIR: join(directory, Layout.Control),
     };
   }
 
-  private render(role: Role, directory: string, repository: string): string {
-    const defaults = this.defaults(directory, repository, role);
+  private render(role: Role, repository: string): string {
+    const defaults = this.defaults(repository);
     const keys = [
       ...RuntimeRoleSchema[role].required,
       ...(role === Queue ? ModelKeys : []),
@@ -170,12 +132,12 @@ export class RuntimeRoleScaffold implements RuntimeRoleScaffoldPort {
       ...lines,
       "",
     ].join("\n");
-    // No path or origin may inject an extra dotenv assignment or truncate a value.
+    // No origin may inject an extra dotenv assignment or truncate a value.
     const parsed = parseEnv(content);
     if (Object.keys(parsed).length !== keys.length)
-      throw new Error("Role directory cannot be represented safely in dotenv");
+      throw new Error("Role values cannot be represented safely in dotenv");
     if (keys.some((key) => parsed[key] !== values[key]))
-      throw new Error("Role directory cannot be represented safely in dotenv");
+      throw new Error("Role values cannot be represented safely in dotenv");
     return content;
   }
 }

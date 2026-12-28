@@ -1,7 +1,9 @@
 import {
   chmod,
+  lstat,
   mkdir,
   mkdtemp,
+  readdir,
   realpath,
   rm,
   writeFile,
@@ -19,6 +21,8 @@ const PrivateDirectory = 0o700;
 // is the boundary (ADR-0018 §6).
 const MountedSecret = 0o644;
 const CreateOnly = "wx";
+const Prefix = "air-secrets-";
+const Missing = "ENOENT";
 
 export type StagedSecrets = Readonly<{
   directory: string;
@@ -34,9 +38,7 @@ export class RuntimeSecretStage {
   }
 
   async stage(roles: RuntimeRoleVars): Promise<StagedSecrets> {
-    const directory = await realpath(
-      await mkdtemp(join(this.parent, "air-secrets-")),
-    );
+    const directory = await realpath(await mkdtemp(join(this.parent, Prefix)));
     const remove = () => rm(directory, { recursive: true, force: true });
     try {
       await chmod(directory, PrivateDirectory);
@@ -47,6 +49,27 @@ export class RuntimeSecretStage {
       throw new Error("Managed secrets could not be staged");
     }
     return { directory, remove };
+  }
+
+  /** Read-only preflight: the parent, if it exists, is private and holds
+   * no staged secrets left by a run that did not stop cleanly. */
+  async requireNoneStaged(): Promise<void> {
+    let entries: string[];
+    try {
+      entries = await readdir(this.parent);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === Missing) return;
+      throw new Error("Managed secret staging unavailable");
+    }
+    const info = await lstat(this.parent);
+    if ((await realpath(this.parent)) !== this.parent)
+      throw new Error("Managed secret staging must be canonical");
+    if (!info.isDirectory() || info.uid !== process.getuid?.())
+      throw new Error("Managed secret staging must be owned");
+    if ((info.mode & 0o777) !== PrivateDirectory)
+      throw new Error("Managed secret staging must be private");
+    if (entries.some((name) => name.startsWith(Prefix)))
+      throw new Error("Staged secrets remain from an earlier run");
   }
 
   private async write(

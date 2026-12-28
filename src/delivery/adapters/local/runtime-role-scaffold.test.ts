@@ -20,9 +20,18 @@ import {
   RuntimeRoleSchema,
 } from "./runtime-role-environments.js";
 import { RuntimeRoleScaffold } from "./runtime-role-scaffold.js";
-import { RuntimePilotPaths } from "./runtime-pilot-paths.js";
 
 const Repository = "fixture/project";
+const HostPaths = [
+  "AIR_STATE_DIR",
+  "AIR_LAUNCH_DIR",
+  "AIR_AUDIT_LOG",
+  "AIR_LITE_INTEGRITY_FILE",
+  "AIR_PUSH_SOCKET_DIR",
+  "AIR_PUSH_SOCKET_HOST",
+  "AIR_COMMAND_SOCKET_ROOT",
+  "AIR_COMMAND_CONTROL_DIR",
+];
 const Synthetic: Readonly<Record<string, string>> = {
   AIR_LITE_TRUSTED_HEAD: "a".repeat(40),
   AIR_OPERATOR_PUBLIC_KEY: "public-operator",
@@ -61,7 +70,11 @@ test("private scaffold uses the live role schema and validates after manual comp
   await new RuntimeRoleScaffold(checkout).create(directory, Repository);
   assert.equal((await lstat(directory)).mode & 0o777, 0o700);
   const names = await readdir(directory);
-  assert.equal(names.filter((name) => name.endsWith(".env")).length, 5);
+  assert.deepEqual(
+    names.sort(),
+    ["command.env", "poller.env", "push.env", "queue.env", "ui.env"],
+    "role files only; contained roles keep their state on volumes",
+  );
   const policy = new RuntimeRoleEnvironments();
   await assert.rejects(
     policy.snapshot(directory, checkout, Repository),
@@ -90,28 +103,9 @@ test("private scaffold uses the live role schema and validates after manual comp
   }
   const snapshot = await policy.snapshot(directory, checkout, Repository);
   assert.equal(snapshot.settings.repositoryId, 42);
-  const poller = snapshot.environment("poller");
-  const push = snapshot.environment("push");
-  const command = snapshot.environment("command");
-  await new RuntimePilotPaths(checkout).verify(
-    [
-      poller.AIR_STATE_DIR,
-      poller.AIR_LAUNCH_DIR,
-      push.AIR_PUSH_INGRESS_DIR,
-      push.AIR_PUSH_QUARANTINE_DIR,
-      push.AIR_PUSH_APPROVAL_DIR,
-    ],
-    [
-      push.AIR_PUSH_SOCKET_DIR,
-      command.AIR_COMMAND_SOCKET_ROOT,
-      command.AIR_COMMAND_CONTROL_DIR,
-    ],
-    [
-      poller.AIR_AUDIT_LOG,
-      command.AIR_AUDIT_LOG,
-      poller.AIR_LITE_INTEGRITY_FILE,
-    ],
-  );
+  for (const role of Object.keys(RuntimeRoleSchema) as "poller"[])
+    for (const key of HostPaths)
+      assert.equal(snapshot.environment(role)[key], undefined, role + key);
   const before = await readFile(join(directory, "poller.env"), "utf8");
   await assert.rejects(
     new RuntimeRoleScaffold(checkout).create(directory, Repository),
@@ -150,10 +144,6 @@ test("rejects overlapping checkout, symlink paths, nonprivate parents and existi
   await assert.rejects(
     scaffold.create(join(unsafe, "roles"), Repository),
     /writable by others/,
-  );
-  await assert.rejects(
-    scaffold.create(join(root, "bad'path"), Repository),
-    /dotenv/,
   );
   assert.deepEqual(await readdir(checkout), []);
   assert.deepEqual(await readdir(unsafe), []);
