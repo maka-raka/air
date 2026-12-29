@@ -4,6 +4,32 @@ Checkpoint: 2026-12-22. Repository baseline observed before this documentation
 change: [main at PR #186](https://github.com/maka-raka/air/commit/5bfcb7435fe6ac6a8f7bbf7eaa2ed0324f75e506).
 This file is a dated handoff, not live health or authorization.
 
+## 2026-12-29 checkpoint
+
+- Observed [main after PR #245](https://github.com/maka-raka/air/commit/1fad4aee6b901e5953f83aaef935fd4c7561f055)
+  (package version 0.5.0-rc.3). Push CI succeeded:
+  [Delivery core](https://github.com/maka-raka/air/actions/runs/52480836313),
+  [Docker images](https://github.com/maka-raka/air/actions/runs/52480836245),
+  [Security scan](https://github.com/maka-raka/air/actions/runs/52480836317).
+- ADR-0018 step 5 merged (PRs #239-#243): `air up --pilot` runs the roles as
+  containers, role files hold no host paths and the fork-based runtime is
+  removed. #241 stages secrets outside the per-run lock because Docker
+  Desktop refuses bind mounts beneath a removed and recreated directory.
+- `v0.5.0-rc.3` is published as a pre-release ([Release run](https://github.com/maka-raka/air/actions/runs/52506391333)).
+  [Docker distribution](https://github.com/maka-raka/air/actions/runs/52509451997)
+  ran after the `docker-release` environment approval and attached
+  `air-images.json`. Both images are linux/amd64 and linux/arm64 indexes;
+  their attestations verified against `docker-distribution.yml` on main at
+  the tagged commit.
+- Open PR #246 (fast-check 5) supersedes Dependabot #192; its PR CI passed.
+- Next: ADR-0018 step 6, live acceptance of the contained runtime on Docker
+  Desktop and Linux. It needs a private disposable target repository
+  (admission refuses public targets), scoped push and checkout GitHub Apps,
+  and role files completed after `air onboard --prepare`.
+- Credential-free coverage is limited to volume initialisation and the push
+  broker; live host acceptance, scoped credential verification and the
+  operator acceptance checklist remain unverified.
+
 ## 2026-12-24 checkpoint
 
 - Observed [main after PR #226](https://github.com/maka-raka/air/commit/1fdf620212ae61ab191e949f93d4eb01f5851ec6).
