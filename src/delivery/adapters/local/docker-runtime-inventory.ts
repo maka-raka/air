@@ -1,11 +1,9 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
 import { isAbsolute, resolve } from "node:path";
 import type { RuntimeInventoryPort } from "../../application/run-managed-runtime.js";
 import { AgentContainerLabel } from "./docker-agent-runtime.js";
+import { runInOwnGroup } from "./own-group-command.js";
 
-const run = promisify(execFile);
 const TimeoutMs = 15_000;
 const PollMs = 2_000;
 const DrainTimeoutMs = 10 * 60_000;
@@ -37,14 +35,13 @@ type Inspect = (
   args: readonly string[],
   env: NodeJS.ProcessEnv,
 ) => Promise<string>;
-const inspect: Inspect = async (args, env) =>
-  (
-    await run("docker", [...args], {
-      env,
-      timeout: TimeoutMs,
-      maxBuffer: 1024 * 1024,
-    })
-  ).stdout;
+// Its own process group, so Ctrl+C during a drain cannot kill the check.
+const inspect: Inspect = (args, env) =>
+  runInOwnGroup("docker", args, {
+    env,
+    timeoutMs: TimeoutMs,
+    maxBytes: 1024 * 1024,
+  });
 
 /** No lossy projection or running-only filter. Only exited containers are
  * quiescent; dead/created/restarting/paused/removing refuse shutdown. */

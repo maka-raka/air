@@ -1,15 +1,13 @@
-import { execFile } from "node:child_process";
 import { isAbsolute, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { promisify } from "node:util";
 import type { RuntimeInventoryPort } from "../../application/run-managed-runtime.js";
 import type {
   RuntimeLifecyclePort,
   RuntimeRole,
   RuntimeService,
 } from "../../application/supervise-runtime.js";
+import { runInOwnGroup } from "./own-group-command.js";
 
-const run = promisify(execFile);
 const CommandTimeoutMs = 120_000;
 const ReadyTimeoutMs = 120_000;
 const StopTimeoutMs = 120_000;
@@ -47,31 +45,32 @@ type Settings = Readonly<{
 }>;
 type Timing = Readonly<{ readyMs: number; stopMs: number; pollMs: number }>;
 
+// Docker CLI children run in their own process group (runInOwnGroup), so
+// Ctrl+C in the operator's terminal reaches only the supervisor.
 function hostDocker(settings: Settings): DockerCommand {
-  return async (args) =>
-    (
-      await run(
-        "docker",
-        ["--host", `unix://${settings.dockerSocket}`, ...args],
-        {
-          env: { PATH: settings.path, HOME: settings.home },
-          timeout: CommandTimeoutMs,
-          maxBuffer: 1024 * 1024,
-        },
-      )
-    ).stdout;
+  return (args) =>
+    runInOwnGroup(
+      "docker",
+      ["--host", `unix://${settings.dockerSocket}`, ...args],
+      {
+        env: { PATH: settings.path, HOME: settings.home },
+        timeoutMs: CommandTimeoutMs,
+        maxBytes: 1024 * 1024,
+      },
+    );
 }
 
 // `docker wait` blocks until the container stops, so it has no timeout.
 function hostWait(settings: Settings): DockerCommand {
-  return async (args) =>
-    (
-      await run(
-        "docker",
-        ["--host", `unix://${settings.dockerSocket}`, ...args],
-        { env: { PATH: settings.path, HOME: settings.home } },
-      )
-    ).stdout;
+  return (args) =>
+    runInOwnGroup(
+      "docker",
+      ["--host", `unix://${settings.dockerSocket}`, ...args],
+      {
+        env: { PATH: settings.path, HOME: settings.home },
+        maxBytes: 1024 * 1024,
+      },
+    );
 }
 
 /** The trusted roles as containers of one Compose project (ADR-0018 §5).

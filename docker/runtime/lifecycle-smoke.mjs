@@ -2,7 +2,7 @@
 // roles on a real engine. Runs inside the runtime image as the queue would:
 // the runtime user with the engine socket's group. Synthetic, --network none.
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
@@ -66,7 +66,7 @@ await writeFile(
         cap_drop: ["ALL"],
         cap_add: ["CHOWN"],
         restart: "no",
-        entrypoint: ["sh", "-c", 'chmod 700 "$$@" && chown 1000:1000 "$$@"', "volume-init", "/air/state"],
+        entrypoint: ["sh", "-c", 'chown 0:0 "$$@" && chmod 700 "$$@" && chown 1000:1000 "$$@"', "volume-init", "/air/state"],
         volumes: [{ type: "volume", source: "state", target: "/air/state" }],
       },
       push: role("push"),
@@ -110,6 +110,54 @@ try {
   const [state] = (await docker("inspect", "--format", "{{.State.ExitCode}} {{.State.OOMKilled}}", `${project}-push-1`)).stdout.trim().split(" ");
   assert.equal(state, "0");
   console.log("PASS: push stopped by SIGTERM with exit 0, never killed");
+
+  // Ctrl+C in the operator's terminal signals the supervisor's whole process
+  // group. A supervisor in its own group handles SIGINT, then stops the role:
+  // its Docker CLI children must survive the signal to confirm the stop.
+  const supervisor = spawn(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
+      import { ContainerRuntimeServices } from "/opt/air/dist/src/delivery/adapters/local/container-runtime-services.js";
+      const lifecycle = new ContainerRuntimeServices(JSON.parse(process.env.FIXTURE_SETTINGS), { waitForDrain: async () => undefined });
+      const push = lifecycle.start("push");
+      await push.ready;
+      const interrupted = new Promise((resolve) => process.once("SIGINT", resolve));
+      console.log("ready");
+      await interrupted;
+      await push.stop();
+      await push.exited;
+      console.log("stopped");
+      `,
+    ],
+    {
+      detached: true,
+      stdio: ["ignore", "pipe", "inherit"],
+      env: {
+        ...process.env,
+        FIXTURE_SETTINGS: JSON.stringify({
+          project,
+          planFile,
+          dockerSocket: socket,
+          path: process.env.PATH,
+          home: "/tmp",
+          readyTimeoutMs: 15_000,
+          stopTimeoutMs: 15_000,
+        }),
+      },
+    },
+  );
+  let output = "";
+  supervisor.stdout.on("data", (chunk) => {
+    output += chunk;
+    if (output === "ready\n") process.kill(-supervisor.pid, "SIGINT");
+  });
+  const code = await new Promise((resolve) => supervisor.once("exit", resolve));
+  assert.equal(code, 0);
+  assert.equal(output, "ready\nstopped\n");
+  console.log("PASS: a stop is confirmed after SIGINT reaches the supervisor's process group");
 } finally {
   await docker("compose", "--project-name", project, "--file", planFile, "down", "--volumes", "--timeout", "5").catch(() => {
     console.error("cleanup failed");
