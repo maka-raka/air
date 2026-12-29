@@ -65,13 +65,14 @@ test("refuses directories and symbolic links", async (t) => {
   await writeFile(join(linked, "target"), "token");
   await symlink(join(linked, "target"), join(linked, "AIR_LINKED"));
 
-  // Act
-  const readingNested = new RuntimeSecretDirectory(nested).read();
-  const readingLinked = new RuntimeSecretDirectory(linked).read();
+  // Act: each read starts only when its assertion awaits it, so neither
+  // rejection is ever unobserved.
+  const readNested = () => new RuntimeSecretDirectory(nested).read();
+  const readLinked = () => new RuntimeSecretDirectory(linked).read();
 
   // Assert
-  await assert.rejects(readingNested, /regular file/);
-  await assert.rejects(readingLinked, /not named as a variable|regular file/);
+  await assert.rejects(readNested, /regular file/);
+  await assert.rejects(readLinked, /not named as a variable|regular file/);
 });
 
 test("refuses an oversized secret", async (t) => {
