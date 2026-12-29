@@ -26,8 +26,8 @@ const ReportFields = new Set([
 
 type Execute = (invocation: AgentInvocation) => Promise<AgentCommandReply>;
 
-/** Trusted boundary: one issue, six existing delivery commands, inline data
- * only. No host paths, arbitrary argv execution, API methods or actor inputs. */
+/** Trusted boundary: one issue, seven delivery commands, inline data only.
+ * No host paths, arbitrary argv execution, API methods or actor inputs. */
 export class TrustedAgentCommandRuntime {
   private readonly codec = new DeliveryRecordCodec();
 
@@ -78,6 +78,7 @@ export class TrustedAgentCommandRuntime {
       case AgentCliCommand.Context:
       case AgentCliCommand.Start:
       case AgentCliCommand.Lenses:
+      case AgentCliCommand.PullRequest:
         return rest.length === 0;
       case AgentCliCommand.Gate:
         return rest.length === 0 || this.gateCheck(rest);

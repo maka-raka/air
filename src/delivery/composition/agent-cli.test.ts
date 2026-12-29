@@ -16,6 +16,7 @@ import {
   readAgentConfig,
   render,
   renderLenses,
+  renderPullRequest,
   renderPreview,
   runAgent,
   templateArgs,
@@ -552,6 +553,46 @@ describe("air gate --check", () => {
       renderPreview({ phase: "build", gate: gate(["No build report"]) }),
       { text: "would reject: build\n  - No build report", exitCode: 2 },
     );
+  });
+});
+
+describe("air pr", () => {
+  it("parses an issue", () => {
+    // Act
+    const invocation = parseAgentArgs(["pr", "42"]);
+
+    // Assert
+    assert.deepEqual(invocation, {
+      command: AgentCliCommand.PullRequest,
+      issue: 42,
+    });
+  });
+
+  it("refuses any other argument", () => {
+    // Act
+    const parse = () => parseAgentArgs(["pr", "42", "--base", "release"]);
+
+    // Assert
+    assert.throws(parse, /pr takes only an issue/);
+  });
+
+  it("prints the opened PR", () => {
+    // Act
+    const reply = renderPullRequest({ status: "created", number: 10 });
+
+    // Assert
+    assert.deepEqual(reply, { text: "ok: PR #10 (created)", exitCode: 0 });
+  });
+
+  it("prints why no PR was opened", () => {
+    // Act
+    const reply = renderPullRequest({ status: "reconcile-required" });
+
+    // Assert
+    assert.deepEqual(reply, {
+      text: "rejected: reconcile-required",
+      exitCode: 2,
+    });
   });
 });
 

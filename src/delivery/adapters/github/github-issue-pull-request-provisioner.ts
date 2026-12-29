@@ -113,6 +113,34 @@ export class GitHubIssuePullRequestProvisioner {
     }
   }
 
+  /**
+   * Opens the issue's PR at the heads it reads now: the default branch and
+   * `air/issue-<n>`. The checks of `provision` then pin those heads, as they
+   * pin an operator's input.
+   */
+  async provisionCurrent(issue: number): Promise<PullRequestProvisionResult> {
+    if (!Number.isSafeInteger(issue) || issue <= 0) return Refused;
+    try {
+      const writer = await this.writer();
+      if (!writer) return Refused;
+      const value = await writer.client.call(HttpMethod.Get, "");
+      if (!object(value) || typeof value.default_branch !== "string")
+        return Refused;
+      const base = value.default_branch;
+      if (!base.split("/").every((segment) => BranchSegment.test(segment)))
+        return Refused;
+      const expectedBase = await this.head(writer.client, base);
+      const expectedHead = await this.head(
+        writer.client,
+        IssueBranchPrefix + issue,
+      );
+      if (!expectedBase || !expectedHead) return Refused;
+      return this.provision({ issue, expectedHead, expectedBase });
+    } catch {
+      return Refused;
+    }
+  }
+
   private async create(
     input: PullRequestProvisionInput,
   ): Promise<PullRequestProvisionResult> {
@@ -225,7 +253,7 @@ export class GitHubIssuePullRequestProvisioner {
       // fresh evidence differs, a PR may exist: require operator reconciliation.
       const result = await client.call(HttpMethod.Post, "/pulls", {
         title: `AIR issue #${input.issue}`,
-        body: `Refs #${input.issue}\n\nCreated by the AIR trusted PR provisioner. Not approval to merge.`,
+        body: `AIR-Issue: #${input.issue}\n\nCreated by the AIR trusted PR provisioner. Not approval to merge.`,
         head: snapshot.branch,
         base: snapshot.base,
       });

@@ -590,9 +590,16 @@ remain required before this is a security boundary.
 
 A separate trusted command process can now hold the agent's GitHub token
 and Ed25519 signing key. It runs the existing AIR delivery use cases
-(`context`, `start`, `report`, `block`, `gate` and `lenses`) for one
+(`context`, `start`, `report`, `block`, `gate`, `lenses` and `pr`) for one
 explicit issue and repository ID. It is not an arbitrary shell, remote
 filesystem reader, GitHub API proxy or approval endpoint.
+
+`pr` opens the issue's PR with the agent token the broker holds: from the
+published `air/issue-<n>` into the default branch, with a fixed title and an
+`AIR-Issue: #<n>` line. An open PR for that branch is a no-op. Any other
+existing PR, or a changed head during the request, is refused or needs
+operator reconciliation. It never updates, approves or merges a PR, and the
+agent process never sees the token.
 
 In a trusted installed AIR artifact, outside the agent's checkout, supply
 the normal agent configuration (`AIR_AGENT_TOKEN`,

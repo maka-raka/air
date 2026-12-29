@@ -68,6 +68,11 @@ import {
   pullRequestStatus,
 } from "./trust.js";
 import { GitHubRepositoryHttpAdapter } from "../adapters/github/repository-http-adapter.js";
+import { AgentTokenPullRequestIssuer } from "../adapters/github/agent-token-pull-request-issuer.js";
+import {
+  GitHubIssuePullRequestProvisioner,
+  type PullRequestProvisionResult,
+} from "../adapters/github/github-issue-pull-request-provisioner.js";
 import type { ServiceLogins } from "./trust.js";
 import { generateRecordKeys } from "../adapters/signature/record-signature.js";
 import { verifyAuditChain } from "../adapters/local/hash-chained-audit-log.js";
@@ -93,6 +98,8 @@ export const AgentCliCommand = {
   Gate: "gate",
   /** Prints the review lenses the gate will require for the pull request. */
   Lenses: "lenses",
+  /** Opens the issue's PR from its published branch; never merges. */
+  PullRequest: "pr",
   /** Prints a new record-signing key pair; needs no configuration. */
   Keygen: "keygen",
   /** Adds AIR's skill, review lenses, deploy workflow and env template. */
@@ -123,6 +130,7 @@ export type AgentInvocation =
       check?: boolean;
     }>
   | Readonly<{ command: typeof AgentCliCommand.Lenses; issue: number }>
+  | Readonly<{ command: typeof AgentCliCommand.PullRequest; issue: number }>
   | Readonly<{
       command: typeof AgentCliCommand.Block;
       issue: number;
@@ -147,6 +155,7 @@ export const USAGE = `Usage:
   air report <issue> <phase> (--summary <text> | --summary-file <path>) [--facts <json>]
   air gate <issue> [--check]
   air lenses <issue>
+  air pr <issue>
   air keygen [agent|operator|deployer]
   air init [--lens <name,...|all>]
   air init --demo <owner>/<repo>   (throwaway repository only; not production-safe)
@@ -257,6 +266,14 @@ function parseLensesCommand(
   } as const;
 }
 
+function parsePullRequest(issue: string | undefined, rest: readonly string[]) {
+  if (rest.length > 0) throw new Error("pr takes only an issue");
+  return {
+    command: AgentCliCommand.PullRequest,
+    issue: issueNumber(issue),
+  } as const;
+}
+
 function parseBlock(issue: string | undefined, rest: readonly string[]) {
   return {
     command: AgentCliCommand.Block,
@@ -299,6 +316,7 @@ const parsers: Readonly<
   [AgentCliCommand.Report]: parseReport,
   [AgentCliCommand.Gate]: parseGate,
   [AgentCliCommand.Lenses]: parseLensesCommand,
+  [AgentCliCommand.PullRequest]: parsePullRequest,
 };
 
 /** Pure argv parsing; throws with a message suitable for the user. */
@@ -378,6 +396,7 @@ export type AgentServices = Readonly<{
   gate: EvaluatePhaseGate;
   lenses: ReadRequiredLenses;
   context: ReadAgentContext;
+  pullRequest: Pick<GitHubIssuePullRequestProvisioner, "provisionCurrent">;
 }>;
 
 /** Wires agent commands; refuses to start unless the token is the agent's. */
@@ -477,6 +496,11 @@ export async function composeAgent(
       { now, runTtlMs: config.runTtlMs },
     ),
     lenses: new ReadRequiredLenses(records, changes),
+    pullRequest: new GitHubIssuePullRequestProvisioner(
+      { owner: config.owner, repo: config.repo, repositoryId: identity.id },
+      new AgentTokenPullRequestIssuer(config.token),
+      { request },
+    ),
     context: new ReadAgentContext(
       new GitHubIssueTextAdapter(client, comments),
       new GitHubCollaboratorAccess(new GitHubRepositoryHttpAdapter(client)),
@@ -500,7 +524,10 @@ export type CliOutcome = Readonly<{
 export type ActionInvocation = Exclude<
   AgentInvocation,
   Readonly<{
-    command: typeof AgentCliCommand.Context | typeof AgentCliCommand.Lenses;
+    command:
+      | typeof AgentCliCommand.Context
+      | typeof AgentCliCommand.Lenses
+      | typeof AgentCliCommand.PullRequest;
   }>
 >;
 
@@ -575,6 +602,19 @@ export function renderPreview({ phase, gate }: GatePreview): {
 }
 
 /** `air lenses`: the required lenses, then anything that blocks the gate. */
+/** One line: the PR number, or why none was opened. */
+export function renderPullRequest(result: PullRequestProvisionResult): {
+  text: string;
+  exitCode: (typeof ExitCode)[keyof typeof ExitCode];
+} {
+  if ("number" in result)
+    return {
+      text: `ok: PR #${result.number} (${result.status})`,
+      exitCode: ExitCode.Ok,
+    };
+  return { text: `rejected: ${result.status}`, exitCode: ExitCode.Rejected };
+}
+
 export function renderLenses({ lenses, problems }: RequiredLenses): string {
   const head = lenses.length > 0 ? [`required: ${lenses.join(", ")}`] : [];
   const tail = problems.map((problem) => `  - ${problem}`);
@@ -733,6 +773,10 @@ export async function executeAgentInvocation(
   }
   if (invocation.command === AgentCliCommand.Gate && invocation.check)
     return renderPreview(await services.gate.preview(invocation.issue));
+  if (invocation.command === AgentCliCommand.PullRequest)
+    return renderPullRequest(
+      await services.pullRequest.provisionCurrent(invocation.issue),
+    );
   if (invocation.command === AgentCliCommand.Lenses) {
     const required = await services.lenses.read(invocation.issue);
     return {

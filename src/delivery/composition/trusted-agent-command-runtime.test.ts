@@ -20,6 +20,7 @@ describe("trusted agent command runtime", () => {
     ["gate", "42"],
     ["gate", "42", "--check"],
     ["lenses", "42"],
+    ["pr", "42"],
     ["block", "42", "--question", "Need a decision"],
     ["report", "42", "build", "--summary", "Summary", "--facts", "{}"],
   ])
@@ -35,6 +36,8 @@ describe("trusted agent command runtime", () => {
     ["start", "042"],
     ["start", "42", "--env-file", "/secret"],
     ["gate", "42", "--force"],
+    ["pr", "42", "--base", "release"],
+    ["pr", "43"],
     ["block", "42", "--question-file", "/secret"],
     ["report", "42", "build", "--summary-file", "/secret", "--facts", "{}"],
     [
