@@ -54,4 +54,18 @@ describe("egress CONNECT policy", () => {
     assert.equal(await policy.address("github.com:443"), "8.8.8.8");
     await assert.rejects(policy.address("example.com:443"), /denied/);
   });
+  it("lets an agent download a release asset, never the registry profile", async () => {
+    // Arrange
+    const resolve = async () => ["8.8.8.8"];
+    const agent = new EgressConnectPolicy(EgressProfile.Agent, resolve);
+    const registry = new EgressConnectPolicy(EgressProfile.Registry, resolve);
+    const host = "release-assets.githubusercontent.com:443";
+
+    // Act
+    const address = await agent.address(host);
+
+    // Assert
+    assert.equal(address, "8.8.8.8");
+    await assert.rejects(registry.address(host), /denied/);
+  });
 });

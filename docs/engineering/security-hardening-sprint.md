@@ -41,7 +41,7 @@ The proxy accepts only HTTPS CONNECT on port 443 to exact profile hostnames.
 It resolves IPv4 itself, denies private/reserved responses (including mixed
 DNS answers), and connects to the already checked IP without re-resolution.
 The registry profile allows only `registry.npmjs.org`; the agent profile adds
-the GitHub checkout hosts and `api.anthropic.com`. Direct HTTP, other ports,
+the GitHub checkout and release-asset hosts and `api.anthropic.com`. Direct HTTP, other ports,
 and non-allowlisted destinations fail closed. Agent and preparation containers
 receive a static proxy IP and no external DNS server; the checks themselves
 still run with no network. Dependency preparation has no ambient credentials
