@@ -117,7 +117,7 @@ describe("GitHubIssuePullRequestProvisioner", () => {
     assert.equal(write.token, "Bearer pr-only-token");
     assert.deepEqual(JSON.parse(write.body ?? ""), {
       title: "AIR issue #7",
-      body: "Refs #7\n\nCreated by the AIR trusted PR provisioner. Not approval to merge.",
+      body: "AIR-Issue: #7\n\nCreated by the AIR trusted PR provisioner. Not approval to merge.",
       head: Branch,
       base: "main",
     });
@@ -366,5 +366,59 @@ describe("GitHubIssuePullRequestProvisioner", () => {
       });
       assert.equal(fixture.writes().length, 1);
     }
+  });
+
+  it("opens the PR at the current heads of both branches", async () => {
+    // Arrange
+    const fixture = setup();
+
+    // Act
+    const result = await fixture.provisioner.provisionCurrent(7);
+
+    // Assert
+    assert.deepEqual(result, { status: Status.Created, number: 10 });
+    assert.equal(fixture.writes().length, 1);
+  });
+
+  it("is a no-op when the issue's PR is already open", async () => {
+    // Arrange
+    const fixture = setup((call) =>
+      call.path.startsWith("/pulls?") ? response([pull()]) : undefined,
+    );
+
+    // Act
+    const result = await fixture.provisioner.provisionCurrent(7);
+
+    // Assert
+    assert.deepEqual(result, { status: Status.AlreadyPresent, number: 10 });
+    assert.equal(fixture.writes().length, 0);
+  });
+
+  it("refuses when the issue branch was never published", async () => {
+    // Arrange
+    const fixture = setup((call) =>
+      call.path === `/git/ref/heads/${Branch}`
+        ? response({ message: "Not Found" }, 404)
+        : undefined,
+    );
+
+    // Act
+    const result = await fixture.provisioner.provisionCurrent(7);
+
+    // Assert
+    assert.deepEqual(result, { status: Status.Refused });
+    assert.equal(fixture.writes().length, 0);
+  });
+
+  it("refuses an invalid issue without any request", async () => {
+    // Arrange
+    const fixture = setup();
+
+    // Act
+    const result = await fixture.provisioner.provisionCurrent(0);
+
+    // Assert
+    assert.deepEqual(result, { status: Status.Refused });
+    assert.equal(fixture.calls.length, 0);
   });
 });
