@@ -209,8 +209,24 @@ acceptance. The legacy Compose path is not a fallback for broker-only lite.
 Before orchestration, use the read-only phase of `air up`:
 
 ```sh
-npx --no air up --check air-images.json "$COMMIT" /absolute/private/air-roles
+air up --check air-images.json "$COMMIT" /absolute/private/air-roles
 ```
+
+`air` here is the reviewed installed CLI, not `npx`. npx puts the checkout's
+`node_modules/.bin` first on PATH, and the trusted-host check refuses any PATH
+entry inside the target checkout. For the version pinned in the checkout's
+lockfile, run its entry point under a clean environment:
+
+```sh
+env -i HOME="$HOME" USER="$USER" TERM="$TERM" PATH=/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin \
+  node node_modules/@air/delivery-core/dist/src/delivery/composition/agent-cli.js \
+  up --check air-images.json "$COMMIT" /absolute/private/air-roles
+```
+
+Put the directories of Node 24, Docker and the GitHub CLI on that PATH, in an
+order where the first `node` found is Node 24. Every managed command below
+(`onboard`, `doctor --runtime`, `up`, `status`, `logs`, `down`) takes the same
+form.
 
 Use a canonical operator-owned directory **outside** the target checkout,
 mode 0700, with five separate regular files, each mode 0600:
@@ -359,7 +375,29 @@ Ctrl+C requests graceful shutdown. On its clean stop the contained queue seals
 command provisioning before the supervisor trusts the drain inventory;
 unresolved launch evidence prevents broker shutdown and ownership release.
 Inspect ambiguous state manually; never force-delete the lock. Detached start
-is not implemented. Do not start the role containers with Compose yourself or
+is not implemented.
+
+Each issue needs its branch before an approver posts `/air initialize`: a
+broker-only agent refuses to create `air/issue-<n>` itself. Provision it from
+the reviewed default-branch head with the push role's configuration only, as
+described in [Trusted initial issue branch provisioning](#trusted-initial-issue-branch-provisioning).
+The managed pilot does not yet issue exact-commit push approvals or open the
+pull request, so a build stops blocked after the agent's local commit (#251).
+
+Startup refuses any retained container of this repository, including the
+stopped agents of earlier issues. Inspect and keep what you need as
+evidence, then remove those containers before the next start.
+
+To reconcile a retained ownership lock, first confirm all of these:
+
+- no `air up --pilot` process for the repository is running;
+- `~/.air-managed-runtime/<repository-id>` holds no `ctl` socket;
+- no `air-secrets-*` directory is left in `~/.air-managed-runtime`.
+
+Then stop each role container that is still running with SIGTERM, never a
+kill, and confirm exit code 0 for each (`docker wait`). Remove the
+now-empty lock directory with `rmdir` only. A role that does not exit 0, or a
+lock directory that is not empty, needs investigation, not deletion. Do not start the role containers with Compose yourself or
 interpret automated tests as actual Docker Desktop acceptance.
 
 ### Credential-free inventory smoke test

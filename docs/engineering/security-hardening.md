@@ -39,9 +39,11 @@ Give every account two-factor authentication. Grant **Triage** to nobody you do 
 
 | Token | Repository permissions |
 | --- | --- |
-| `AIR_GITHUB_TOKEN` (operator) | Issues: read and write · Pull requests: read · Commit statuses: read (**read and write** in lite mode, for `air-check`) · Checks: read · Metadata: read |
-| `AIR_AGENT_TOKEN` | Issues: read and write · Pull requests: read and write · Contents: read and write · Commit statuses: read · Checks: read · Metadata: read · **no Workflows, no Administration** |
+| `AIR_GITHUB_TOKEN` (operator) | Issues: read and write · Pull requests: read · Contents: read (the poller reads the default branch and the delivery policy) · Commit statuses: read (**read and write** in lite mode, for `air-check`) · Metadata: read |
+| `AIR_AGENT_TOKEN` | Issues: read and write · Pull requests: read and write · Contents: read and write · Commit statuses: read · Metadata: read · **no Workflows, no Administration** |
 | `AIR_DEPLOY_TOKEN` | Issues: read and write · Pull requests: read · Contents: read · Deployments: read · Metadata: read |
+
+Fine-grained tokens have no Checks permission. A public repository's check runs are readable anyway, but in a private repository `/commits/{sha}/check-runs` returns 403 to these tokens, so a review that needs check runs fails closed (#251).
 
 **Checkout migration (#124):** the new trusted checkout issuer requests and
 verifies a repository-scoped Contents: read GitHub App token. It is not yet

@@ -2,6 +2,21 @@
 
 Changes that affect projects using AIR. Versions follow semver; before 1.0 a minor version may break.
 
+## 0.5.0-rc.5 (2026-12-29)
+
+Release candidate with the fixes from the first live run of the containerized managed runtime on Docker Desktop (#195, [ADR-0018](docs/architecture/adr/0018-containerized-trusted-runtime.md)). It is published as a GitHub pre-release; a maintainer then publishes its Docker images with the manual **Docker distribution** workflow. The managed pilot still stops after build: it cannot yet approve the agent's exact commit or open the pull request (#251).
+
+### Fixed
+
+- **Ctrl+C stops the pilot cleanly.** The supervisor's Docker commands, including the `docker wait` that confirms each role's exit, now run in their own process group. Before, Ctrl+C in the terminal killed them too, so the stop could never be confirmed: the pilot reported `Intake stop unconfirmed; brokers retained` and kept the brokers and the ownership lock.
+- **Agents can install a release-pinned AIR.** The agent egress profile now allows `release-assets.githubusercontent.com`, where GitHub serves release downloads. Before, `npm ci` failed with 403 in every broker-only agent of a project that pins AIR as a release tarball. Operators start the egress proxies themselves, so restart them from this release's runtime image.
+
+### Documentation
+
+- The operator token also needs Contents: read. Fine-grained tokens have no Checks permission and cannot read check runs in a private repository.
+- Run the managed commands with the reviewed CLI under a clean PATH, not `npx`.
+- Provision `air/issue-<n>` before `/air initialize`. Remove retained agent containers before the next start. A checklist for reconciling a retained ownership lock.
+
 ## 0.5.0-rc.4 (2026-12-29)
 
 Release candidate that fixes restarting the containerized managed runtime ([ADR-0018](docs/architecture/adr/0018-containerized-trusted-runtime.md)). The first live run of `air up --pilot` on Docker Desktop with 0.5.0-rc.3 could start only once per project. It is published as a GitHub pre-release; a maintainer then publishes its Docker images with the manual **Docker distribution** workflow. Live acceptance of the contained runtime is still open (#231, #195).
