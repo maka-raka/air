@@ -2,6 +2,15 @@
 
 Changes that affect projects using AIR. Versions follow semver; before 1.0 a minor version may break.
 
+## 0.5.0-rc.4 (2026-12-29)
+
+Release candidate that fixes restarting the containerized managed runtime ([ADR-0018](docs/architecture/adr/0018-containerized-trusted-runtime.md)). The first live run of `air up --pilot` on Docker Desktop with 0.5.0-rc.3 could start only once per project. It is published as a GitHub pre-release; a maintainer then publishes its Docker images with the manual **Docker distribution** workflow. Live acceptance of the contained runtime is still open (#231, #195).
+
+### Fixed
+
+- **`air up --pilot` starts again on the project's kept volumes.** volume-init now takes each volume back before setting its mode, so a volume the runtime user already owns no longer fails with `Operation not permitted`. It still runs with only the `CHOWN` capability.
+- **Every start creates fresh role containers.** Compose restarted the previous run's role container, whose secret files belonged to that run's removed staging directory, so the start failed. Roles and volume-init are now always recreated. Stopping still never kills or removes anything.
+
 ## 0.5.0-rc.3 (2026-12-29)
 
 Release candidate for the containerized managed runtime ([ADR-0018](docs/architecture/adr/0018-containerized-trusted-runtime.md)), so that `air up --pilot` can run on Docker Desktop. It is published as a GitHub pre-release; a maintainer then publishes its Docker images with the manual **Docker distribution** workflow. Live acceptance of the contained runtime on Docker Desktop and Linux is still open (#231, #195).
