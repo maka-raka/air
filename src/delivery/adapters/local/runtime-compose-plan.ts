@@ -246,7 +246,10 @@ export class RuntimeComposePlan {
       throw new Error("Expected Docker socket group ID");
   }
 
-  // One-shot and trusted: gives each fresh volume to the runtime user.
+  // One-shot and trusted: gives each volume to the runtime user on every
+  // start. With only CHOWN, root can chmod a directory it owns, so it takes
+  // each volume back first: a volume kept from an earlier run belongs to
+  // the runtime user already.
   private volumeInit(lock: RuntimeLock): Readonly<Record<string, unknown>> {
     const targets = Object.values(Volume).map((volume) => volume.path);
     return {
@@ -258,7 +261,7 @@ export class RuntimeComposePlan {
       entrypoint: [
         "sh",
         "-c",
-        `chmod 700 "$$@" && chown ${RuntimeUser}:${RuntimeUser} "$$@"`,
+        `chown 0:0 "$$@" && chmod 700 "$$@" && chown ${RuntimeUser}:${RuntimeUser} "$$@"`,
         VolumeInit,
         ...targets,
       ],

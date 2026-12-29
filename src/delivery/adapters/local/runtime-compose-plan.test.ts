@@ -253,7 +253,7 @@ test("volume-init owns every volume as root with only CHOWN and no network", () 
   assert.equal(init.volumes.length, 11);
   assert.match(
     init.entrypoint[2],
-    /^chmod 700 "\$\$@" && chown 1000:1000 "\$\$@"$/,
+    /^chown 0:0 "\$\$@" && chmod 700 "\$\$@" && chown 1000:1000 "\$\$@"$/,
   );
 });
 

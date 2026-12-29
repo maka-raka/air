@@ -131,11 +131,14 @@ export class ContainerRuntimeServices implements RuntimeLifecyclePort {
   }
 
   // Starts the service; the container is tracked even if `up` itself failed
-  // after creating it. Undefined means none exists.
+  // after creating it. Undefined means none exists. Always a new container:
+  // Compose would otherwise restart the previous run's, whose secret files
+  // were staged by that run and are gone.
   private async up(service: string): Promise<string | undefined> {
     const started = await this.compose([
       "up",
       "--detach",
+      "--force-recreate",
       "--no-deps",
       "--no-build",
       "--pull",

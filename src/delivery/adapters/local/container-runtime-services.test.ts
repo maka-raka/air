@@ -104,7 +104,7 @@ test("initializes volumes once, then starts a role and waits for health", async 
   assert.equal(ups.length, 3);
   assert.match(
     ups[0],
-    /--env-file \/dev\/null --project-name air-a{24} --file \/private\/air\/roles\.json up --detach --no-deps --no-build --pull never volume-init$/,
+    /--env-file \/dev\/null --project-name air-a{24} --file \/private\/air\/roles\.json up --detach --force-recreate --no-deps --no-build --pull never volume-init$/,
   );
   assert.match(ups[1], / push$/);
   assert.equal(
