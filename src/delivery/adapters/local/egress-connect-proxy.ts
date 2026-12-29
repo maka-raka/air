@@ -16,6 +16,8 @@ const Hosts: Readonly<Record<EgressProfile, readonly string[]>> = {
     "api.github.com",
     "codeload.github.com",
     "objects.githubusercontent.com",
+    // GitHub serves release assets, such as a pinned AIR tarball, from here.
+    "release-assets.githubusercontent.com",
     "api.anthropic.com",
   ],
 };
