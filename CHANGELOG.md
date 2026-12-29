@@ -2,6 +2,22 @@
 
 Changes that affect projects using AIR. Versions follow semver; before 1.0 a minor version may break.
 
+## 0.5.0-rc.6 (2026-12-30)
+
+Release candidate that lets the containerized managed pilot publish an approved build and open its pull request (#195, #261, [ADR-0018](docs/architecture/adr/0018-containerized-trusted-runtime.md)). It is published as a GitHub pre-release; a maintainer then publishes its Docker images with the manual **Docker distribution** workflow. Exact-commit approval in the managed runtime is still a manual operator step (#251), and review cannot read check runs with fine-grained tokens in a private repository (#255).
+
+### Added
+
+- **`air pr <issue>`: AIR opens the issue's pull request.** After `air/issue-<n>` is published, the agent asks the trusted command broker to open the PR into the default branch. The broker uses the agent token it already holds, so no new App or key is needed, and the agent still never sees a token. The PR has a fixed title and an `AIR-Issue: #<n>` line. An open PR for the branch is a no-op, and anything ambiguous needs operator reconciliation. It never updates, approves or merges. The skill template's build phase now uses it instead of `gh pr create`.
+
+### Fixed
+
+- **The contained push broker can publish.** The runtime image now includes git. Before, the broker refused every agent push, even with a valid exact-commit approval, because it verifies, imports and publishes bundles with git.
+
+### Changed
+
+- The trusted PR provisioner writes `AIR-Issue: #<n>` in the PR description instead of `Refs #<n>`.
+
 ## 0.5.0-rc.5 (2026-12-29)
 
 Release candidate with the fixes from the first live run of the containerized managed runtime on Docker Desktop (#195, [ADR-0018](docs/architecture/adr/0018-containerized-trusted-runtime.md)). It is published as a GitHub pre-release; a maintainer then publishes its Docker images with the manual **Docker distribution** workflow. The managed pilot still stops after build: it cannot yet approve the agent's exact commit or open the pull request (#251).
