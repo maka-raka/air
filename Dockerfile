@@ -55,7 +55,12 @@ COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=docker-cli /usr/local/lib/docker/cli-plugins /usr/local/lib/docker/cli-plugins
 COPY templates ./templates
 COPY .env.example ./
-RUN find dist -name '*.test.js' -delete \
+# The contained push broker verifies, imports and publishes agent bundles with
+# git, over HTTPS to GitHub (ADR-0018).
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates git \
+ && rm -rf /var/lib/apt/lists/* \
+ && find dist -name '*.test.js' -delete \
  && mkdir -p /var/lib/air \
  && chown node:node /var/lib/air
 USER node
