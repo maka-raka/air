@@ -84,6 +84,9 @@ jobs:
       - name: Contained project with staged secrets on the native engine (ADR-0018)
         run: bash docker/runtime/contained-project-smoke.sh air:ci
 
+      - name: Push broker git steps in the runtime image (#195)
+        run: bash docker/runtime/push-git-smoke.sh air:ci
+
       - name: Poller refuses to start without configuration
         run: |
           set +e
@@ -312,6 +315,9 @@ jobs:
 
       - name: Contained project with staged secrets on the native engine (ADR-0018)
         run: bash docker/runtime/contained-project-smoke.sh air:ci
+
+      - name: Push broker git steps in the runtime image (#195)
+        run: bash docker/runtime/push-git-smoke.sh air:ci
 
       - name: Broker-only agent rejects legacy credentials and missing sockets
         run: |
