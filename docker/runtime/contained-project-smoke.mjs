@@ -45,12 +45,18 @@ const snapshot = {
 };
 const host = { dockerSocket: socket, path: process.env.PATH, home: "/tmp" };
 
-const prepared = await new ContainedRuntimeProject(lock, snapshot, host, async () => group)
-  .prepare(work, { waitForDrain: async () => undefined });
-const [staged] = await readdir(work);
-const plan = join(work, staged, "compose.json");
-await writeFile(plan, (await readFile(plan, "utf8")).replaceAll(pinned, image));
-assert.ok(!(await readFile(plan, "utf8")).includes(token));
+// Each start stages its own secrets and renders a fresh plan, as the CLI does.
+async function prepare() {
+  const prepared = await new ContainedRuntimeProject(lock, snapshot, host, async () => group)
+    .prepare(work, { waitForDrain: async () => undefined });
+  const [staged] = await readdir(work);
+  const plan = join(work, staged, "compose.json");
+  await writeFile(plan, (await readFile(plan, "utf8")).replaceAll(pinned, image));
+  assert.ok(!(await readFile(plan, "utf8")).includes(token));
+  return { prepared, plan };
+}
+
+let { prepared, plan } = await prepare();
 console.log("PASS: secrets staged, plan rendered without credentials");
 
 const compose = (...args) =>
@@ -74,6 +80,15 @@ try {
   await push.stop();
   await push.exited;
   console.log("PASS: push stopped by SIGTERM with exit 0, never killed");
+
+  // A restart keeps the volumes, which the runtime user owns by now.
+  ({ prepared, plan } = await prepare());
+  const again = prepared.lifecycle.start("push");
+  await again.ready;
+  await prepared.remove();
+  await again.stop();
+  await again.exited;
+  console.log("PASS: volume-init and push restarted on the kept volumes");
 } finally {
   await prepared.remove();
   docker("compose", "--project-name", lock.project.name, "down", "--volumes", "--timeout", "5");
