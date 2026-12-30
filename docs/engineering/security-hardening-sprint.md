@@ -206,6 +206,10 @@ outcome and run nonce. The most recent operator air/check status must point
 to the exact signed comment digest. A status alone cannot open the gate.
 Keep the check command in trusted operator configuration: `npm test` is a
 suitable fixture; do not run npm ci in the network-none read-only check.
+The project's own pin of AIR, the attested release tarball from
+[install.md](install.md), is left out of the sandbox dependency install: the
+check does not need AIR. Every other dependency must still resolve from the npm
+registry with sha512 integrity (#269).
 Do not expose the operator signing key to the agent or sandbox. Configure
 `AIR_AGENT_AUTH_MODE=broker-only` for the lite doctor; it now requires one
 approver, no demo or deployment identity, and an explicit baseline.
