@@ -168,6 +168,55 @@ export async function readDependencyManifest(path: string): Promise<string> {
 }
 
 /** Only ordinary registry ranges/tags in the root manifest. No alternate installers or workspace links. */
+const AirPackage = "@air/delivery-core";
+const AirLockEntry = "node_modules/" + AirPackage;
+const AirRelease =
+  /^https:\/\/github\.com\/maka-raka\/air\/releases\/download\/v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\/air-delivery-core-(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\.tgz$/;
+
+type DependencyFiles = Readonly<{ manifest: string; lockfile: string | null }>;
+
+function pinnedAirRelease(spec: unknown): string | null {
+  if (typeof spec !== "string") return null;
+  const match = AirRelease.exec(spec);
+  return match && match[1] === match[2] ? spec : null;
+}
+
+/**
+ * The project's own pin of AIR, as install.md sets it, is left out of the
+ * sandbox install: the check does not need AIR, and the sandbox installs
+ * only from the npm registry. It is removed only when the manifest pins an
+ * attested AIR release tarball and the lockfile resolves exactly that URL
+ * with a sha512 integrity. Any other non-registry source is still refused.
+ */
+export function withoutPinnedAir(files: DependencyFiles): DependencyFiles {
+  const manifest = JSON.parse(files.manifest) as {
+    devDependencies?: Record<string, unknown>;
+  };
+  const spec = pinnedAirRelease(manifest.devDependencies?.[AirPackage]);
+  if (!spec || files.lockfile === null) return files;
+  const lockfile = JSON.parse(files.lockfile) as {
+    packages?: Record<
+      string,
+      { resolved?: string; integrity?: string; devDependencies?: object }
+    >;
+  };
+  const entry = lockfile.packages?.[AirLockEntry];
+  if (entry?.resolved !== spec || !entry.integrity?.startsWith("sha512-"))
+    return files;
+  const root = lockfile.packages?.[""]?.devDependencies as
+    Record<string, unknown> | undefined;
+  if (root?.[AirPackage] !== spec) return files;
+  delete manifest.devDependencies?.[AirPackage];
+  delete root[AirPackage];
+  for (const name of Object.keys(lockfile.packages ?? {}))
+    if (name === AirLockEntry || name.startsWith(AirLockEntry + "/"))
+      delete lockfile.packages?.[name];
+  return {
+    manifest: JSON.stringify(manifest),
+    lockfile: JSON.stringify(lockfile),
+  };
+}
+
 export function validateDependencyManifest(text: string): boolean {
   const manifest = JSON.parse(text) as {
     dependencies?: Record<string, string>;
@@ -216,18 +265,28 @@ async function prepareDependencies(
       throw error;
     },
   );
-  if (!validateDependencyManifest(manifestText)) return false;
+  const lockfilePath = join(cwd, "package-lock.json");
+  const projectLockfile = await readDependencyManifest(lockfilePath).catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === FILE_NOT_FOUND) return null;
+      throw error;
+    },
+  );
+  const files = withoutPinnedAir({
+    manifest: manifestText,
+    lockfile: projectLockfile,
+  });
+  if (!validateDependencyManifest(files.manifest)) return false;
 
   const manifestsDir = join(controlDir, "manifests");
   await mkdir(manifestsDir, { mode: 0o700 });
-  await writeFile(join(manifestsDir, "package.json"), manifestText, {
+  await writeFile(join(manifestsDir, "package.json"), files.manifest, {
     mode: 0o644,
   });
   // Missing lockfiles fail closed. Never copy a project-controlled .npmrc.
-  const lockfilePath = join(cwd, "package-lock.json");
-  const lockfileText = await readDependencyManifest(lockfilePath);
-  validateDependencyLockfile(lockfileText);
-  await writeFile(join(manifestsDir, "package-lock.json"), lockfileText, {
+  if (files.lockfile === null) throw new Error("Missing npm lockfile");
+  validateDependencyLockfile(files.lockfile);
+  await writeFile(join(manifestsDir, "package-lock.json"), files.lockfile, {
     mode: 0o644,
   });
   const egress = readEgressSettings(

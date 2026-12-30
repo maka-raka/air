@@ -23,6 +23,7 @@ import {
   spawnSandboxShell,
   validateDependencyLockfile,
   validateDependencyManifest,
+  withoutPinnedAir,
   WorktreeCheckRunner,
 } from "./worktree-check-runner.js";
 import type { ShellRunner } from "./worktree-check-runner.js";
@@ -88,6 +89,100 @@ describe("dependency manifest policy", () => {
       /Workspaces/,
     );
   });
+});
+
+const AirUrl =
+  "https://github.com/maka-raka/air/releases/download/v0.5.0-rc.7/air-delivery-core-0.5.0-rc.7.tgz";
+const Sha512 = "sha512-" + "A".repeat(86) + "==";
+
+function pinnedProject(
+  air: Readonly<{ spec?: string; resolved?: string; integrity?: string }> = {},
+  extra: Record<string, string> = {},
+) {
+  const spec = air.spec ?? AirUrl;
+  return {
+    manifest: JSON.stringify({
+      devDependencies: { "@air/delivery-core": spec, ...extra },
+    }),
+    lockfile: JSON.stringify({
+      lockfileVersion: 3,
+      packages: {
+        "": { devDependencies: { "@air/delivery-core": spec, ...extra } },
+        "node_modules/@air/delivery-core": {
+          resolved: air.resolved ?? spec,
+          integrity: air.integrity ?? Sha512,
+        },
+        "node_modules/http-status-codes": {
+          resolved:
+            "https://registry.npmjs.org/http-status-codes/-/http-status-codes-2.3.0.tgz",
+          integrity: Sha512,
+        },
+        ...Object.fromEntries(
+          Object.entries(extra).map(([name, version]) => [
+            `node_modules/${name}`,
+            {
+              resolved: `https://registry.npmjs.org/${name}/-/${name}-${version}.tgz`,
+              integrity: Sha512,
+            },
+          ]),
+        ),
+      },
+    }),
+  };
+}
+
+describe("withoutPinnedAir", () => {
+  it("leaves the attested AIR release pin out of the sandbox install", () => {
+    // Act
+    const files = withoutPinnedAir(pinnedProject());
+
+    // Assert
+    assert.equal(validateDependencyManifest(files.manifest), false);
+    const lockfile = JSON.parse(files.lockfile ?? "{}");
+    assert.equal(
+      lockfile.packages["node_modules/@air/delivery-core"],
+      undefined,
+    );
+    assert.deepEqual(lockfile.packages[""].devDependencies, {});
+    validateDependencyLockfile(files.lockfile ?? "");
+  });
+
+  it("keeps every other dependency for the registry install", () => {
+    // Act
+    const files = withoutPinnedAir(pinnedProject({}, { "left-pad": "1.3.0" }));
+
+    // Assert
+    assert.equal(validateDependencyManifest(files.manifest), true);
+    assert.deepEqual(JSON.parse(files.manifest).devDependencies, {
+      "left-pad": "1.3.0",
+    });
+  });
+
+  for (const [name, air] of [
+    [
+      "another repository",
+      { spec: AirUrl.replace("maka-raka/air", "evil/air") },
+    ],
+    [
+      "a version mismatch",
+      { spec: AirUrl.replace("v0.5.0-rc.7", "v0.5.0-rc.6") },
+    ],
+    [
+      "a different resolved URL",
+      { resolved: AirUrl.replace("rc.7.tgz", "rc.6.tgz") },
+    ],
+    ["no sha512 integrity", { integrity: "sha1-abc" }],
+  ] as const)
+    it(`changes nothing for ${name}`, () => {
+      // Arrange
+      const project = pinnedProject(air);
+
+      // Act
+      const files = withoutPinnedAir(project);
+
+      // Assert
+      assert.deepEqual(files, project);
+    });
 });
 
 describe("validateDependencyLockfile", () => {
