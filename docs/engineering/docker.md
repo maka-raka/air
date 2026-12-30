@@ -231,6 +231,14 @@ form.
 Use a canonical operator-owned directory **outside** the target checkout,
 mode 0700, with five separate regular files, each mode 0600:
 `poller.env`, `push.env`, `command.env`, `queue.env`, and `ui.env`.
+Beside them, `push-approver.env` (also 0600) holds only
+`AIR_PUSH_APPROVER_SIGNING_KEY`. It never reaches a role or a container:
+it stays on the host to sign push approvals (ADR-0019). Its public key is
+`AIR_PUSH_APPROVER_PUBLIC_KEY` in `push.env`. `air onboard --prepare`
+generates the pair; for an existing directory, run
+`air keygen push-approver` and place the two lines yourself. The check
+refuses a missing or mismatched approver file, the private key in any role
+file, and an approver public key equal to the operator or agent key.
 Do not source these files together. The check parses them without changing
 the process environment or transferring their secrets to Docker. Unknown
 variables, including generic credentials and process injection variables,
@@ -243,7 +251,7 @@ Required role groups (in addition to repository and mode):
 | Role | Required configuration |
 | --- | --- |
 | poller | `AIR_GITHUB_TOKEN`, `AIR_OPERATOR_SIGNING_KEY`, operator/agent logins and public keys, approvers, `AIR_STATE_ANCHORS=require`, trusted baseline, `AIR_AGENT_LAUNCH_PHASES` |
-| push | push read token, publisher App ID/installation/private key, `AIR_PUSH_REPOSITORY_ID`, operator public key, trusted baseline |
+| push | push read token, publisher App ID/installation/private key, `AIR_PUSH_REPOSITORY_ID`, operator public key, `AIR_PUSH_APPROVER_PUBLIC_KEY`, trusted baseline |
 | command | agent token/signing key, operator/agent logins and public keys, approvers, `AIR_STATE_ANCHORS=require`, trusted baseline, `AIR_AGENT_COMMAND_REPOSITORY_ID` |
 | queue | independent checkout App ID/installation/private key and repository ID, agent login, the host's Docker client socket, agent egress network/proxy, model credential |
 | ui | read-only UI token, operator/agent logins and public keys, `AIR_UI_HOST=127.0.0.1` |
@@ -549,7 +557,8 @@ the broker with an explicitly provisioned environment:
 | --- | --- |
 | `AIR_REPOSITORY`, `AIR_PUSH_REPOSITORY_ID` | Exact repository name and immutable numeric ID |
 | `AIR_PUSH_READ_TOKEN` | Separate repository-scoped read credential |
-| `AIR_OPERATOR_PUBLIC_KEY` | Verifies independently signed push approvals |
+| `AIR_OPERATOR_PUBLIC_KEY` | Verifies the lite integrity checkpoint |
+| `AIR_PUSH_APPROVER_PUBLIC_KEY` | Verifies independently signed push approvals; must differ from the operator key |
 | `AIR_GITHUB_APP_ID`, `AIR_GITHUB_APP_INSTALLATION_ID`, `AIR_GITHUB_APP_PRIVATE_KEY_PEM` | Broker-only App credentials |
 | `AIR_PUSH_SOCKET_DIR`, `AIR_PUSH_INGRESS_DIR`, `AIR_PUSH_QUARANTINE_DIR`, `AIR_PUSH_APPROVAL_DIR` | Four separate pre-created absolute directories, mode 0700, owned by the broker, under trusted ancestors |
 

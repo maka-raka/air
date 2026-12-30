@@ -2,7 +2,11 @@ import { lstat, mkdir, realpath, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parseEnv } from "node:util";
 import type { RuntimeRoleScaffoldPort } from "../../application/prepare-runtime-roles.js";
-import { RuntimeRoleSchema } from "./runtime-role-environments.js";
+import { generateRecordKeys } from "../signature/record-signature.js";
+import {
+  PushApproverFile,
+  RuntimeRoleSchema,
+} from "./runtime-role-environments.js";
 
 const DirectoryMode = 0o700;
 const FileMode = 0o600;
@@ -15,6 +19,7 @@ type Role = keyof typeof RuntimeRoleSchema;
 const Roles = Object.keys(RuntimeRoleSchema) as Role[];
 const Queue: Role = "queue";
 const ModelKeys = ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"] as const;
+type KeyPair = Readonly<{ privateKey: string; publicKey: string }>;
 
 function contains(directory: string, path: string): boolean {
   const offset = relative(directory, path);
@@ -24,7 +29,10 @@ function contains(directory: string, path: string): boolean {
 /** Fresh private scaffold only. Existing trees, including partially prepared
  * roots, are never read, modified or deleted. */
 export class RuntimeRoleScaffold implements RuntimeRoleScaffoldPort {
-  constructor(private readonly checkout: string) {}
+  constructor(
+    private readonly checkout: string,
+    private readonly approverKeys: () => KeyPair = generateRecordKeys,
+  ) {}
 
   async checkFresh(directory: string): Promise<void> {
     await this.requireTarget(directory);
@@ -41,10 +49,15 @@ export class RuntimeRoleScaffold implements RuntimeRoleScaffoldPort {
     await this.checkFresh(directory);
     if (!Repository.test(repository))
       throw new Error("Invalid repository hint");
-    const files = Roles.map((role) => ({
-      name: role + ".env",
-      content: this.render(role, repository),
-    }));
+    // The one credential AIR generates: the push approver pair (ADR-0019).
+    const approver = this.approverKeys();
+    const files = [
+      ...Roles.map((role) => ({
+        name: role + ".env",
+        content: this.render(role, repository, approver.publicKey),
+      })),
+      { name: PushApproverFile, content: this.renderApprover(approver) },
+    ];
     try {
       await mkdir(directory, { mode: DirectoryMode });
     } catch (error) {
@@ -100,17 +113,38 @@ export class RuntimeRoleScaffold implements RuntimeRoleScaffoldPort {
 
   // Contained roles get every socket, state and audit path from the
   // project's volumes (ADR-0018); the role files hold no host paths.
-  private defaults(repository: string): Readonly<Record<string, string>> {
+  private defaults(
+    repository: string,
+    approverPublicKey: string,
+  ): Readonly<Record<string, string>> {
     return {
       AIR_REPOSITORY: repository,
       AIR_MODE: "lite",
       AIR_STATE_ANCHORS: "require",
       AIR_UI_HOST: "127.0.0.1",
+      AIR_PUSH_APPROVER_PUBLIC_KEY: approverPublicKey,
     };
   }
 
-  private render(role: Role, repository: string): string {
-    const defaults = this.defaults(repository);
+  private renderApprover(keys: KeyPair): string {
+    const key = "AIR_PUSH_APPROVER_SIGNING_KEY";
+    const content = [
+      "# AIR push approver: operator host only. Signs push approvals.",
+      "# Never copy it into a role file, container, CI or the repository.",
+      key + "='" + keys.privateKey + "'",
+      "",
+    ].join("\n");
+    if (parseEnv(content)[key] !== keys.privateKey)
+      throw new Error("Approver key cannot be represented safely in dotenv");
+    return content;
+  }
+
+  private render(
+    role: Role,
+    repository: string,
+    approverPublicKey: string,
+  ): string {
+    const defaults = this.defaults(repository, approverPublicKey);
     const keys = [
       ...RuntimeRoleSchema[role].required,
       ...(role === Queue ? ModelKeys : []),

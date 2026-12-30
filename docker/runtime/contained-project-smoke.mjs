@@ -26,12 +26,15 @@ const lock = {
   release: { release: "v0.0.0", commit: "a".repeat(40), runtime: pinned,
     agent: "ghcr.io/maka-raka/air-agent@sha256:" + "0".repeat(64) },
 };
-const operator = generateKeyPairSync("ed25519").publicKey
+const publicKey = () => generateKeyPairSync("ed25519").publicKey
   .export({ format: "der", type: "spki" }).toString("base64");
+const operator = publicKey();
+const approver = publicKey();
 const base = { AIR_REPOSITORY: "fixture/project", AIR_MODE: "lite", AIR_LITE_TRUSTED_HEAD: "a".repeat(40) };
 const token = "fixture-read-token-" + randomBytes(8).toString("hex");
 const vars = {
-  push: { ...base, AIR_OPERATOR_PUBLIC_KEY: operator, AIR_PUSH_REPOSITORY_ID: "42",
+  push: { ...base, AIR_OPERATOR_PUBLIC_KEY: operator, AIR_PUSH_APPROVER_PUBLIC_KEY: approver,
+    AIR_PUSH_REPOSITORY_ID: "42",
     AIR_GITHUB_APP_ID: "1", AIR_GITHUB_APP_INSTALLATION_ID: "2",
     AIR_PUSH_READ_TOKEN: token, AIR_GITHUB_APP_PRIVATE_KEY_PEM: "fixture-pem" },
   command: { ...base, AIR_AGENT_TOKEN: "fixture-agent" },

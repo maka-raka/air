@@ -50,8 +50,8 @@ export function readPushApprovalConfig(env: Env): Config {
       agentId: id(required(env, "AIR_PUSH_AGENT_ID")),
     },
     directory: required(env, "AIR_PUSH_APPROVAL_DIR"),
-    signingKey: required(env, "AIR_OPERATOR_SIGNING_KEY"),
-    publicKey: required(env, "AIR_OPERATOR_PUBLIC_KEY"),
+    signingKey: required(env, "AIR_PUSH_APPROVER_SIGNING_KEY"),
+    publicKey: required(env, "AIR_PUSH_APPROVER_PUBLIC_KEY"),
   };
 }
 
@@ -91,11 +91,11 @@ export function composePushApproval(
   });
   const signer = Ed25519RecordSigner.fromBase64(
     config.signingKey,
-    "AIR_OPERATOR_SIGNING_KEY",
+    "AIR_PUSH_APPROVER_SIGNING_KEY",
   );
   const verifier = Ed25519RecordVerifier.fromBase64(
     config.publicKey,
-    "AIR_OPERATOR_PUBLIC_KEY",
+    "AIR_PUSH_APPROVER_PUBLIC_KEY",
   );
   return new GitHubPushApprovalIssuer(
     client,

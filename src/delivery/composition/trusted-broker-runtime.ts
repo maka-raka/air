@@ -32,7 +32,10 @@ export type TrustedBrokerRuntimeOptions = Readonly<{
   readToken: string;
   quarantineRoot: string;
   approvalDirectory: string;
+  /** Verifies the integrity checkpoint the poller signs. */
   operatorPublicKey: string;
+  /** Verifies push approvals, and nothing else (ADR-0019 §2). */
+  approverPublicKey: string;
   appId: number;
   installationId: number;
   appPrivateKeyPem: string;
@@ -63,6 +66,8 @@ export class TrustedBrokerRuntime {
     options: TrustedBrokerRuntimeOptions,
     transport: TrustedBrokerTransport = {},
   ) {
+    if (options.approverPublicKey === options.operatorPublicKey)
+      throw new Error("Push approvals need their own key");
     const repository = {
       owner: options.owner,
       repo: options.repo,
@@ -91,8 +96,8 @@ export class TrustedBrokerRuntime {
       directory: options.approvalDirectory,
       repositoryId: repository.repositoryId,
       verifier: Ed25519RecordVerifier.fromBase64(
-        options.operatorPublicKey,
-        "AIR_OPERATOR_PUBLIC_KEY",
+        options.approverPublicKey,
+        "AIR_PUSH_APPROVER_PUBLIC_KEY",
       ),
       now: transport.now,
     });

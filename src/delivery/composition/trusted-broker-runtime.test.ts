@@ -32,6 +32,7 @@ const WriteToken = "fixture-write";
 const AuthEnv = "AIR_GIT_AUTHORIZATION";
 const Now = 1_800_000_000_000;
 const Keys = generateRecordKeys();
+const OperatorKeys = generateRecordKeys();
 const AppKeys = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const AppKey = AppKeys.privateKey
   .export({ type: "pkcs8", format: "pem" })
@@ -211,7 +212,8 @@ class Fixture {
       readToken: ReadToken,
       quarantineRoot: this.staging,
       approvalDirectory: this.approvals,
-      operatorPublicKey: Keys.publicKey,
+      operatorPublicKey: OperatorKeys.publicKey,
+      approverPublicKey: Keys.publicKey,
       appId: 1,
       installationId: 2,
       appPrivateKeyPem: AppKey,
@@ -285,7 +287,8 @@ describe("TrustedBrokerRuntime", () => {
         { readToken: "" },
         { approvalDirectory: "relative" },
         { quarantineRoot: "relative" },
-        { operatorPublicKey: "invalid!" },
+        { approverPublicKey: "invalid!" },
+        { approverPublicKey: OperatorKeys.publicKey },
         { installationId: 0 },
         { appPrivateKeyPem: "" },
       ]) {

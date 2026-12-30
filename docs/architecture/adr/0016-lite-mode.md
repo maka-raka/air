@@ -141,8 +141,10 @@ Run it from a trusted AIR installation, never from the agent's checkout.
 The operator process must have an independently configured private environment:
 `AIR_REPOSITORY`, `AIR_PUSH_REPOSITORY_ID`, `AIR_PUSH_OPERATOR_ID`,
 `AIR_PUSH_AGENT_ID` (immutable numeric IDs), the operator's
-`AIR_GITHUB_TOKEN`, `AIR_OPERATOR_SIGNING_KEY`, `AIR_OPERATOR_PUBLIC_KEY`,
-and `AIR_PUSH_APPROVAL_DIR` (existing private absolute directory).
+`AIR_GITHUB_TOKEN`, the push approver's `AIR_PUSH_APPROVER_SIGNING_KEY` and
+`AIR_PUSH_APPROVER_PUBLIC_KEY` (a separate pair since ADR-0019; the broker
+refuses approvals signed with the operator key), and `AIR_PUSH_APPROVAL_DIR`
+(existing private absolute directory).
 It does not load a repository-controlled environment file.
 
 After examining the exact proposed commit in a trusted reviewing environment,

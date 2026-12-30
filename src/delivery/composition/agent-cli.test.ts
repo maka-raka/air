@@ -665,6 +665,21 @@ describe("keygen", () => {
     );
     assert.throws(() => keyRole("admin"), /agent, operator, deployer/);
   });
+
+  it("prints the push approver key for the operator host and push role", () => {
+    const keys = { privateKey: "PRIV", publicKey: "PUB" };
+
+    const text = keygen(keys, keyRole("push-approver"));
+
+    assert.match(
+      text,
+      /^# Operator host only[^\n]*\nAIR_PUSH_APPROVER_SIGNING_KEY=PRIV$/m,
+    );
+    assert.match(
+      text,
+      /^# Push role only[^\n]*\nAIR_PUSH_APPROVER_PUBLIC_KEY=PUB$/m,
+    );
+  });
 });
 
 describe("readAgentConfig", () => {

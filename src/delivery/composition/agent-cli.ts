@@ -156,7 +156,7 @@ export const USAGE = `Usage:
   air gate <issue> [--check]
   air lenses <issue>
   air pr <issue>
-  air keygen [agent|operator|deployer]
+  air keygen [agent|operator|deployer|push-approver]
   air init [--lens <name,...|all>]
   air init --demo <owner>/<repo>   (throwaway repository only; not production-safe)
   air templates [--check] [--force] [--lens <name,...|all>]
@@ -630,6 +630,18 @@ const keyUse: Readonly<Record<KeyRole, string>> = {
     "# Poller only (secret): signs the state it sets. Keep it out of git and CI.",
   [KeyRole.Deployer]:
     "# Deploy environment secret only: signs the state air-deploy sets.",
+  [KeyRole.PushApprover]:
+    "# Operator host only (secret): signs push approvals. Never in a role file, container or CI.",
+};
+
+const EveryProcess =
+  "# Every AIR process (poller, agent, deploy workflow): verifies it. Not secret.";
+const publicUse: Readonly<Record<KeyRole, string>> = {
+  [KeyRole.Agent]: EveryProcess,
+  [KeyRole.Operator]: EveryProcess,
+  [KeyRole.Deployer]: EveryProcess,
+  [KeyRole.PushApprover]:
+    "# Push role only: the broker verifies push approvals with it. Not secret.",
 };
 
 const VERIFY = "verify";
@@ -648,7 +660,7 @@ export async function auditVerify(
   return { ok: false, text: `broken at line ${check.line}: ${check.reason}` };
 }
 
-/** `air keygen [agent|operator|deployer]`: the role, agent by default. */
+/** `air keygen [agent|operator|deployer|push-approver]`: agent by default. */
 export function keyRole(value: string | undefined): KeyRole {
   const roles: readonly string[] = Object.values(KeyRole);
   if (value === undefined) return KeyRole.Agent;
@@ -670,7 +682,7 @@ export function keygen(
     keyUse[role],
     `${names.signing}=${keys.privateKey}`,
     "",
-    "# Every AIR process (poller, agent, deploy workflow): verifies it. Not secret.",
+    publicUse[role],
     `${names.public}=${keys.publicKey}`,
   ].join("\n");
 }

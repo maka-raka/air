@@ -84,7 +84,9 @@ Each account that writes state has its own Ed25519 key pair ([ADR-0010](../archi
 | Agent | `agent` (default) | where the agent runs (`AIR_AGENT_SIGNING_KEY`) | every process (`AIR_AGENT_PUBLIC_KEY`) |
 | Operator | `operator` | the poller (`AIR_OPERATOR_SIGNING_KEY`) | every process (`AIR_OPERATOR_PUBLIC_KEY`) |
 | Deployer | `deployer` | the deploy environments, as a secret (`AIR_DEPLOY_SIGNING_KEY`) | every process (`AIR_DEPLOY_PUBLIC_KEY`) |
+| Push approver | `push-approver` | the operator host only, in `push-approver.env` beside the role files (`AIR_PUSH_APPROVER_SIGNING_KEY`) | the push role (`AIR_PUSH_APPROVER_PUBLIC_KEY`) |
 
+- [ ] Keep the push approver key out of every role file, container and CI. The push broker accepts push approvals signed with it only, so the long-running poller, which holds the operator key, cannot approve a push ([ADR-0019](../architecture/adr/0019-contained-push-approval-and-pr-provisioning.md)).
 - [ ] Never put the agent or operator private key in CI, in the repository or in a shared password vault entry that others can read. The deployer key lives only in the deploy environments' secrets.
 - [ ] If a private key may have leaked, generate a new pair and update the public key everywhere. Records and state anchors signed with the old key stop counting: open deliveries become `untrusted-state` and must be repaired by an administrator (or re-anchored in bootstrap mode, below).
 - [ ] **Upgrading from an AIR without state anchors:** open deliveries have no anchor yet. Set `AIR_STATE_ANCHORS=bootstrap` in every process until each open delivery has been moved by an approver's command once (that writes the operator's anchor, where the checked history starts), then remove it. In bootstrap mode an issue without any anchor is judged by its label history alone, as before.

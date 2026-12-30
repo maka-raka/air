@@ -2,6 +2,7 @@ import { constants } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parseEnv } from "node:util";
+import { Ed25519RecordSigner } from "../signature/record-signature.js";
 import { readEgressSettings } from "./docker-egress-network.js";
 
 const Identity = ["AIR_REPOSITORY", "AIR_MODE"] as const;
@@ -45,6 +46,7 @@ export const RuntimeRoleSchema = {
       ...Identity,
       ...Integrity,
       "AIR_PUSH_REPOSITORY_ID",
+      "AIR_PUSH_APPROVER_PUBLIC_KEY",
       "AIR_PUSH_READ_TOKEN",
       "AIR_GITHUB_APP_ID",
       "AIR_GITHUB_APP_INSTALLATION_ID",
@@ -97,6 +99,12 @@ export const RuntimeRoleSchema = {
 } as const;
 type Role = keyof typeof RuntimeRoleSchema;
 type Vars = Readonly<Record<string, string>>;
+/** The push approver's private key lives on the operator host only, beside
+ * the role files and never in one of them (ADR-0019 §2). */
+const PushApprover = "push-approver";
+export const PushApproverFile = `${PushApprover}.env`;
+const ApproverSigningKey = "AIR_PUSH_APPROVER_SIGNING_KEY";
+const ApproverPublicKey = "AIR_PUSH_APPROVER_PUBLIC_KEY";
 type Environments = Readonly<Record<Role, Vars>>;
 const MaxBytes = 64 * 1024;
 const Parent = "..";
@@ -200,6 +208,14 @@ export class RuntimeRoleEnvironments {
       "signing keys",
     );
     distinct(
+      [
+        push.AIR_PUSH_APPROVER_PUBLIC_KEY,
+        poller.AIR_OPERATOR_PUBLIC_KEY,
+        poller.AIR_AGENT_PUBLIC_KEY,
+      ],
+      "public keys",
+    );
+    distinct(
       [push.AIR_GITHUB_APP_ID, queue.AIR_CHECKOUT_APP_ID],
       "App identities",
     );
@@ -245,8 +261,9 @@ export class RuntimeRoleEnvironments {
     this.requireOwner(info.uid);
     const envs = {} as Record<Role, Vars>;
     for (const role of Object.keys(RuntimeRoleSchema) as Role[])
-      envs[role] = await this.readRole(join(root, `${role}.env`), role);
+      envs[role] = await this.readPrivate(join(root, `${role}.env`), role);
     const settings = this.validate(envs, repository);
+    await this.requireApprover(root, envs.push);
     return {
       settings,
       environment: (role: Role) => ({ ...envs[role] }),
@@ -258,7 +275,29 @@ export class RuntimeRoleEnvironments {
       throw new Error("Role files must be owned by the operator");
   }
 
-  private async readRole(path: string, role: Role): Promise<Vars> {
+  /** The approver key is checked against the push role, never returned. */
+  private async requireApprover(root: string, push: Vars): Promise<void> {
+    const env = await this.readPrivate(
+      join(root, PushApproverFile),
+      PushApprover,
+    );
+    if (Object.keys(env).join() !== ApproverSigningKey)
+      throw new Error(
+        `${PushApproverFile} must hold only ${ApproverSigningKey}`,
+      );
+    let derived: string;
+    try {
+      derived = Ed25519RecordSigner.fromBase64(
+        value(env, ApproverSigningKey),
+        ApproverSigningKey,
+      ).verifier.exportBase64();
+    } catch {
+      throw new Error(`Invalid ${ApproverSigningKey}`);
+    }
+    same(derived, push[ApproverPublicKey], "push approver key");
+  }
+
+  private async readPrivate(path: string, role: string): Promise<Vars> {
     try {
       const handle = await open(
         path,
