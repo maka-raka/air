@@ -1,6 +1,6 @@
 {
   "name": "@air/delivery-core",
-  "version": "0.5.0-rc.7",
+  "version": "0.5.0-rc.8",
   "private": true,
   "type": "module",
   "description": "AIR delivery runtime: comment-command poller, agent CLI and deploy reporter for GitHub issues.",

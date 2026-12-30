@@ -2,6 +2,14 @@
 
 Changes that affect projects using AIR. Versions follow semver; before 1.0 a minor version may break.
 
+## 0.5.0-rc.8 (2026-12-30)
+
+Release candidate that lets `air-check` run on projects that pin AIR as the install guide says, so the lite gate can pass in the managed pilot (#195). It is published as a GitHub pre-release; a maintainer then publishes its Docker images with the manual **Docker distribution** workflow. Exact-commit approval in the managed runtime is still a manual operator step (#251).
+
+### Fixed
+
+- **`air-check` accepts the project's pin of AIR.** The check sandbox installs dependencies from the npm registry only, so it used to refuse every project that pins AIR as an attested GitHub release tarball, as [install.md](docs/engineering/install.md) describes. That pin is now left out of the sandbox install: the check does not need AIR. It is left out only when the manifest pins a `maka-raka/air` release tarball whose tag and file version match, and the lockfile resolves that exact URL with `sha512` integrity. Every other dependency must still come from the registry (#269).
+
 ## 0.5.0-rc.7 (2026-12-30)
 
 Release candidate with the fixes from the rc.6 pilot, in which an approved build was published and its pull request opened and merged (#195). It is published as a GitHub pre-release; a maintainer then publishes its Docker images with the manual **Docker distribution** workflow. Exact-commit approval in the managed runtime is still a manual operator step (#251).
