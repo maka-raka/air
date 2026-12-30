@@ -13,9 +13,9 @@ import { describe, it } from "node:test";
 import {
   IngressResult,
   MaxPushBundleBytes,
+  SubmissionOutcome,
   TrustedBundleIngress,
 } from "./trusted-bundle-ingress.js";
-import { BrokerFailure, type BrokerDecision } from "./trusted-push-broker.js";
 import type { PushRequest } from "../github/trusted-push-broker.js";
 
 const Proposal = {
@@ -34,7 +34,7 @@ async function* chunks(...values: unknown[]) {
 class Fixture {
   readonly ingress: TrustedBundleIngress;
   readonly proposals: PushRequest[] = [];
-  decision: BrokerDecision = { allowed: true };
+  decision: SubmissionOutcome = SubmissionOutcome.Published;
 
   constructor(readonly root: string) {
     this.ingress = this.create(root);
@@ -42,7 +42,7 @@ class Fixture {
 
   create(root: string) {
     return new TrustedBundleIngress(root, 42, {
-      publish: (input) => this.publish(input),
+      submit: (input) => this.publish(input),
     });
   }
 
@@ -151,10 +151,7 @@ describe("TrustedBundleIngress", () => {
 
   it("cleans up after broker denial and ambiguous publication", async () =>
     withFixture(async (f) => {
-      f.decision = {
-        allowed: false,
-        reason: BrokerFailure.EvidenceUnavailable,
-      };
+      f.decision = SubmissionOutcome.Denied;
       const denied = await f.ingress.submit(
         Proposal,
         Bytes.length,
@@ -162,16 +159,37 @@ describe("TrustedBundleIngress", () => {
       );
       assert.equal(denied, IngressResult.Denied);
       assert.deepEqual(await f.staged(), []);
-      f.decision = {
-        allowed: false,
-        reason: BrokerFailure.PublicationFailed,
-      };
+      f.decision = SubmissionOutcome.Unavailable;
       const failed = await f.ingress.submit(
         Proposal,
         Bytes.length,
         chunks(Bytes),
       );
       assert.equal(failed, IngressResult.Unavailable);
+      assert.deepEqual(await f.staged(), []);
+    }));
+
+  it("reports a held bundle and a full held store", async () =>
+    withFixture(async (f) => {
+      // Arrange
+      f.decision = SubmissionOutcome.Held;
+
+      // Act
+      const held = await f.ingress.submit(
+        Proposal,
+        Bytes.length,
+        chunks(Bytes),
+      );
+      f.decision = SubmissionOutcome.Full;
+      const full = await f.ingress.submit(
+        Proposal,
+        Bytes.length,
+        chunks(Bytes),
+      );
+
+      // Assert
+      assert.equal(held, IngressResult.Held);
+      assert.equal(full, IngressResult.Busy);
       assert.deepEqual(await f.staged(), []);
     }));
 });

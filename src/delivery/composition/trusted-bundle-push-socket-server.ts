@@ -10,7 +10,7 @@ import { StatusCodes } from "http-status-codes";
 import {
   IngressResult,
   TrustedBundleIngress,
-  type BundlePublicationPort,
+  type BundleSubmissionPort,
 } from "../adapters/local/trusted-bundle-ingress.js";
 import { PushBundleProtocol } from "../adapters/local/push-bundle-protocol.js";
 
@@ -26,6 +26,7 @@ const PermissionMask = 0o777;
 
 const Status: Record<IngressResult, number> = {
   [IngressResult.Published]: StatusCodes.NO_CONTENT,
+  [IngressResult.Held]: StatusCodes.ACCEPTED,
   [IngressResult.Denied]: StatusCodes.FORBIDDEN,
   [IngressResult.Invalid]: StatusCodes.BAD_REQUEST,
   [IngressResult.Busy]: StatusCodes.TOO_MANY_REQUESTS,
@@ -53,7 +54,7 @@ export class TrustedBundlePushSocketServer {
 
   constructor(
     options: TrustedBundleSocketOptions,
-    publisher: BundlePublicationPort,
+    broker: BundleSubmissionPort,
   ) {
     if (!isAbsolute(options.socketDirectory))
       throw new Error("Socket directory must be absolute");
@@ -66,7 +67,7 @@ export class TrustedBundlePushSocketServer {
     this.ingress = new TrustedBundleIngress(
       options.ingressDirectory,
       options.repositoryId,
-      publisher,
+      broker,
     );
   }
 

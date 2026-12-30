@@ -34,16 +34,7 @@ export class GitHubQuarantinePushEvidenceProvider extends TrustedPushEvidencePro
         !this.matchesApproval(await this.approvals.approved(proposal), proposal)
       )
         return null;
-      if (!(await this.matchesRepository())) return null;
-      const branch = proposal.ref.slice("refs/heads/".length);
-      const refData = await this.github.call(
-        HttpMethod.Get,
-        `/git/ref/heads/${encodeURIComponent(branch)}`,
-      );
-      if (!object(refData) || !object(refData.object)) return null;
-      if (refData.ref !== proposal.ref) return null;
-      if (refData.object.sha !== proposal.expectedHead) return null;
-      if (!(await this.matchesRepository())) return null;
+      if (!(await this.matchesRemote(proposal))) return null;
       // A signed approval may expire or be removed during network I/O.
       const approval = await this.approvals.approved(proposal);
       if (!this.matchesApproval(approval, proposal)) return null;
@@ -58,6 +49,39 @@ export class GitHubQuarantinePushEvidenceProvider extends TrustedPushEvidencePro
     } catch {
       return null;
     }
+  }
+
+  /** The same remote checks as `load`, with no approval: validation only. */
+  override async candidate(
+    proposal: PushProposal,
+  ): Promise<PushEvidence | null> {
+    if (!this.validProposal(proposal)) return null;
+    try {
+      if (!(await this.matchesRemote(proposal))) return null;
+      return {
+        authorized: true,
+        repositoryId: this.repositoryId,
+        issue: proposal.issue,
+        ref: proposal.ref,
+        currentHead: proposal.expectedHead,
+        approvedCommit: proposal.newHead,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private async matchesRemote(proposal: PushProposal): Promise<boolean> {
+    if (!(await this.matchesRepository())) return false;
+    const branch = proposal.ref.slice("refs/heads/".length);
+    const refData = await this.github.call(
+      HttpMethod.Get,
+      `/git/ref/heads/${encodeURIComponent(branch)}`,
+    );
+    if (!object(refData) || !object(refData.object)) return false;
+    if (refData.ref !== proposal.ref) return false;
+    if (refData.object.sha !== proposal.expectedHead) return false;
+    return this.matchesRepository();
   }
 
   private validProposal(proposal: PushProposal): boolean {
