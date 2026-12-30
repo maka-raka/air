@@ -2,6 +2,15 @@
 
 Changes that affect projects using AIR. Versions follow semver; before 1.0 a minor version may break.
 
+## 0.5.0-rc.7 (2026-12-30)
+
+Release candidate with the fixes from the rc.6 pilot, in which an approved build was published and its pull request opened and merged (#195). It is published as a GitHub pre-release; a maintainer then publishes its Docker images with the manual **Docker distribution** workflow. Exact-commit approval in the managed runtime is still a manual operator step (#251).
+
+### Fixed
+
+- **The lite watchdog waits for GitHub to link a merge to its PR.** GitHub associates a merge commit with its pull request a few seconds after the merge. A poll in that window used to latch the checkpoint permanently on an approved merge. A new head without any associated PR now counts as pending: trusted operations are denied, but nothing latches. It latches only when the evidence is still missing five minutes after the first pending observation since the last verified revision, or at once when the merge is associated but not approved. A direct push to main without a PR is therefore latched up to five minutes later than before; operations stay denied in the meantime (#264).
+- **The lite gate no longer reads check runs.** Fine-grained tokens cannot read them in a private repository, so the build and review gates always failed in the managed pilot. In lite mode the gate now checks commit statuses only, with the operator's signed `air/check` required. Standard mode is unchanged (#255).
+
 ## 0.5.0-rc.6 (2026-12-30)
 
 Release candidate that lets the containerized managed pilot publish an approved build and open its pull request (#195, #261, [ADR-0018](docs/architecture/adr/0018-containerized-trusted-runtime.md)). It is published as a GitHub pre-release; a maintainer then publishes its Docker images with the manual **Docker distribution** workflow. Exact-commit approval in the managed runtime is still a manual operator step (#251), and review cannot read check runs with fine-grained tokens in a private repository (#255).
