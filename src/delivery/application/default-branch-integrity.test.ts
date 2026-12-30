@@ -3,6 +3,8 @@ import { describe, it } from "node:test";
 import {
   DefaultBranchAdmission,
   DefaultBranchIntegrity,
+  MergeEvidence,
+  MergeEvidenceGraceMs,
   type BranchCheckpoint,
 } from "./default-branch-integrity.js";
 import type { AuditEvent } from "./audit.js";
@@ -20,6 +22,9 @@ class Fixture {
     [FOREIGN, "e".repeat(40)],
   ]);
   readonly approved = new Set([FIRST, SECOND]);
+  /** Revisions whose PR association the forge has not indexed yet. */
+  readonly unindexed = new Set<string>();
+  clock = 0;
   readonly events: AuditEvent[] = [];
   unavailable = false;
   readonly history = {
@@ -28,8 +33,12 @@ class Fixture {
       return this.head;
     },
     firstParent: async (revision: string) => this.parents.get(revision) ?? null,
-    approvedMerge: async (revision: string, ids: readonly number[]) =>
-      ids[0] === 7 && this.approved.has(revision),
+    approvedMerge: async (revision: string, ids: readonly number[]) => {
+      if (this.unindexed.has(revision)) return MergeEvidence.Pending;
+      return ids[0] === 7 && this.approved.has(revision)
+        ? MergeEvidence.Approved
+        : MergeEvidence.Unapproved;
+    },
   };
   readonly store = {
     load: async () => this.state,
@@ -38,11 +47,18 @@ class Fixture {
     },
   };
   monitor() {
-    return new DefaultBranchIntegrity(this.history, this.store, BASE, [7], {
-      record: async (event) => {
-        this.events.push(event);
+    return new DefaultBranchIntegrity(
+      this.history,
+      this.store,
+      BASE,
+      [7],
+      {
+        record: async (event) => {
+          this.events.push(event);
+        },
       },
-    });
+      () => this.clock,
+    );
   }
   admission() {
     return new DefaultBranchAdmission(this.history, this.store);
@@ -92,5 +108,83 @@ describe("default branch integrity", () => {
     assert.deepEqual(f.state, { revision: BASE, blocked: false });
     f.unavailable = false;
     await f.monitor().verify();
+  });
+
+  it("waits for merge evidence the forge has not indexed yet, without latching", async () => {
+    // Arrange
+    const f = new Fixture();
+    const monitor = f.monitor();
+    await monitor.verify();
+    f.head = FIRST;
+    f.unindexed.add(FIRST);
+
+    // Act
+    const waiting = monitor.verify();
+
+    // Assert
+    await assert.rejects(waiting, /evidence pending/);
+    await assert.rejects(f.admission().verify(), /stale/);
+    assert.deepEqual(f.state, { revision: BASE, blocked: false });
+    assert.equal(f.events.at(-1)?.reason, "merge-evidence-pending");
+    f.unindexed.delete(FIRST);
+    f.clock = 60_000;
+    await monitor.verify();
+    assert.deepEqual(f.state, { revision: FIRST, blocked: false });
+  });
+
+  it("latches when merge evidence is still missing after the grace period", async () => {
+    // Arrange
+    const f = new Fixture();
+    const monitor = f.monitor();
+    await monitor.verify();
+    f.head = FIRST;
+    f.unindexed.add(FIRST);
+    await assert.rejects(monitor.verify(), /evidence pending/);
+
+    // Act
+    f.clock = MergeEvidenceGraceMs;
+    const late = monitor.verify();
+
+    // Assert
+    await assert.rejects(late, /violation/);
+    assert.deepEqual(f.state, { revision: BASE, blocked: true });
+  });
+
+  it("does not restart the grace period when the head keeps changing", async () => {
+    // Arrange
+    const f = new Fixture();
+    const monitor = f.monitor();
+    await monitor.verify();
+    f.head = FOREIGN;
+    f.unindexed.add(FOREIGN);
+    await assert.rejects(monitor.verify(), /evidence pending/);
+    f.clock = MergeEvidenceGraceMs - 1;
+    f.head = SECOND;
+    f.unindexed.add(SECOND);
+    await assert.rejects(monitor.verify(), /evidence pending/);
+
+    // Act
+    f.clock = MergeEvidenceGraceMs;
+    const late = monitor.verify();
+
+    // Assert
+    await assert.rejects(late, /violation/);
+    assert.equal(f.state?.blocked, true);
+  });
+
+  it("latches at once when an associated merge is not approved", async () => {
+    // Arrange
+    const f = new Fixture();
+    const monitor = f.monitor();
+    await monitor.verify();
+    f.head = FIRST;
+    f.approved.delete(FIRST);
+
+    // Act
+    const result = monitor.verify();
+
+    // Assert
+    await assert.rejects(result, /violation/);
+    assert.equal(f.state?.blocked, true);
   });
 });

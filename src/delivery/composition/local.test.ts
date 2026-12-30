@@ -123,8 +123,18 @@ class FakeGitHub {
         ref: "refs/heads/main",
         object: { sha: this.branchHead, type: "commit" },
       });
+    // An unapproved change here is a PR merged by someone who is not the
+    // approver: its evidence is known, so it latches at once.
     if (path === `/commits/${NEXT}/pulls`)
-      return respond(this.mergeApproved ? [{ number: 99 }] : []);
+      return respond([{ number: this.mergeApproved ? 99 : 98 }]);
+    if (path === "/pulls/98")
+      return respond({
+        number: 98,
+        merged: true,
+        merge_commit_sha: NEXT,
+        base: { ref: "main", repo: { id: 123 } },
+        merged_by: { id: 4242, login: "someone-else" },
+      });
     if (path === "/pulls/99")
       return respond({
         number: 99,

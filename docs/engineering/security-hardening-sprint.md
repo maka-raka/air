@@ -151,7 +151,12 @@ AIR checks the immutable repository ID, main ref and exact first-parent
 transitions against merged PRs merged by the single configured human approver.
 Use squash or merge commits; multi-commit rebase is intentionally not supported.
 More than 100 unseen transitions fail closed. An unapproved observed transition
-latches the signed checkpoint, including across restarts. Missing, invalid,
+latches the signed checkpoint, including across restarts. GitHub links a merge
+commit to its PR a few seconds after the merge. Until it does, a new head
+counts as pending: operations are denied but nothing latches. The poller checks
+again on the next round. If the evidence is still missing five minutes after
+the first pending observation since the last verified revision, the
+checkpoint latches. Changing the head again does not restart that period. Missing, invalid,
 blocked or stale checkpoints deny broker commands, pushes and check status
 publication. A temporary GitHub error also denies operations. Do not reset a
 latched checkpoint automatically: stop the services, isolate the environment,
