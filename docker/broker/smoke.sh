@@ -20,6 +20,7 @@ sudo chown -R "$uid:$gid" "$root"
 # Generate disposable keys. Only the broker receives them. No GitHub calls
 # are possible because the broker is started with --network none.
 AIR_OPERATOR_PUBLIC_KEY="$(openssl genpkey -algorithm ED25519 | openssl pkey -pubout -outform DER | base64 -w0)" \
+AIR_PUSH_APPROVER_PUBLIC_KEY="$(openssl genpkey -algorithm ED25519 | openssl pkey -pubout -outform DER | base64 -w0)" \
 AIR_GITHUB_APP_PRIVATE_KEY_PEM="$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>/dev/null)" \
 docker run -d --name air-broker-ci --network none --read-only --tmpfs /tmp \
   --cap-drop ALL --security-opt no-new-privileges:true \
@@ -27,7 +28,7 @@ docker run -d --name air-broker-ci --network none --read-only --tmpfs /tmp \
   -e AIR_REPOSITORY=fixture/project -e AIR_PUSH_REPOSITORY_ID=42 \
   -e AIR_PUSH_READ_TOKEN=fixture -e AIR_GITHUB_APP_ID=1 \
   -e AIR_GITHUB_APP_INSTALLATION_ID=2 \
-  -e AIR_OPERATOR_PUBLIC_KEY -e AIR_GITHUB_APP_PRIVATE_KEY_PEM \
+  -e AIR_OPERATOR_PUBLIC_KEY -e AIR_PUSH_APPROVER_PUBLIC_KEY -e AIR_GITHUB_APP_PRIVATE_KEY_PEM \
   -e AIR_PUSH_SOCKET_DIR=/broker/socket -e AIR_PUSH_INGRESS_DIR=/broker/ingress \
   -e AIR_PUSH_QUARANTINE_DIR=/broker/quarantine -e AIR_PUSH_APPROVAL_DIR=/broker/approvals \
   --entrypoint node air:ci /opt/air/dist/src/delivery/composition/trusted-broker-cli.js

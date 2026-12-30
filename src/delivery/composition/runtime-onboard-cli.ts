@@ -31,7 +31,7 @@ const Messages: Readonly<Record<OnboardingOutcome, string>> = {
   [OnboardingOutcome.ScaffoldBlocked]:
     "The verified project lock was prepared, but role scaffolding did not complete. Inspect the retained private directory manually; never overwrite an existing or partial root.",
   [OnboardingOutcome.Configure]:
-    "Verified project lock and private role templates prepared. Fill empty required fields using independently scoped test-only credentials; choose one model credential, reviewed baseline, explicit Docker socket and isolated egress. Prepare the approved local image digests. Then run air onboard --check with the same arguments.",
+    "Verified project lock and private role templates prepared. The push approver key pair was generated: its private key stays in push-approver.env on this host only, its public key is in push.env. Fill empty required fields using independently scoped test-only credentials; choose one model credential, reviewed baseline, explicit Docker socket and isolated egress. Prepare the approved local image digests. Then run air onboard --check with the same arguments.",
   [OnboardingOutcome.CheckBlocked]:
     "Read-only preflight blocked. Inspect release/lock, private role files, local image digests, agent egress and scoped container inventory. For detailed diagnostics use the managed doctor when available. Do not start the pilot.",
   [OnboardingOutcome.CheckPassed]:

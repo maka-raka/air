@@ -75,8 +75,8 @@ class Fixture {
       AIR_PUSH_OPERATOR_ID: "7",
       AIR_PUSH_AGENT_ID: "8",
       AIR_PUSH_APPROVAL_DIR: directory,
-      AIR_OPERATOR_SIGNING_KEY: this.keys.privateKey,
-      AIR_OPERATOR_PUBLIC_KEY: this.keys.publicKey,
+      AIR_PUSH_APPROVER_SIGNING_KEY: this.keys.privateKey,
+      AIR_PUSH_APPROVER_PUBLIC_KEY: this.keys.publicKey,
     });
     this.reader = new SignedPushApprovalStore({
       directory,

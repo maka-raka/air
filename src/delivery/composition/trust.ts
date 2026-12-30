@@ -138,6 +138,8 @@ export const KeyRole = {
   Agent: "agent",
   Operator: "operator",
   Deployer: "deployer",
+  /** Signs exact-commit push approvals on the operator host (ADR-0019). */
+  PushApprover: "push-approver",
 } as const;
 export type KeyRole = (typeof KeyRole)[keyof typeof KeyRole];
 
@@ -155,6 +157,10 @@ export const keyNames: Readonly<
   [KeyRole.Deployer]: {
     signing: "AIR_DEPLOY_SIGNING_KEY",
     public: "AIR_DEPLOY_PUBLIC_KEY",
+  },
+  [KeyRole.PushApprover]: {
+    signing: "AIR_PUSH_APPROVER_SIGNING_KEY",
+    public: "AIR_PUSH_APPROVER_PUBLIC_KEY",
   },
 };
 

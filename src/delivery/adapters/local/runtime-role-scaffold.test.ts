@@ -72,8 +72,29 @@ test("private scaffold uses the live role schema and validates after manual comp
   const names = await readdir(directory);
   assert.deepEqual(
     names.sort(),
-    ["command.env", "poller.env", "push.env", "queue.env", "ui.env"],
-    "role files only; contained roles keep their state on volumes",
+    [
+      "command.env",
+      "poller.env",
+      "push-approver.env",
+      "push.env",
+      "queue.env",
+      "ui.env",
+    ],
+    "role files and the approver key only; contained roles keep their state on volumes",
+  );
+  const approver = parseEnv(
+    await readFile(join(directory, "push-approver.env"), "utf8"),
+  );
+  assert.equal(
+    (await lstat(join(directory, "push-approver.env"))).mode & 0o777,
+    0o600,
+  );
+  assert.deepEqual(Object.keys(approver), ["AIR_PUSH_APPROVER_SIGNING_KEY"]);
+  assert.match(
+    parseEnv(await readFile(join(directory, "push.env"), "utf8"))
+      .AIR_PUSH_APPROVER_PUBLIC_KEY ?? "",
+    /^[A-Za-z0-9+/]+=*$/,
+    "the push role names the generated approver public key",
   );
   const policy = new RuntimeRoleEnvironments();
   await assert.rejects(

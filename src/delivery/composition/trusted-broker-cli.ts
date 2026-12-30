@@ -25,6 +25,7 @@ const PermissionMask = 0o777;
 const PositiveDecimal = /^[1-9][0-9]*$/;
 const ForbiddenCredentials = [
   "AIR_OPERATOR_SIGNING_KEY",
+  "AIR_PUSH_APPROVER_SIGNING_KEY",
   "AIR_AGENT_TOKEN",
   "AIR_AGENT_SIGNING_KEY",
   "AIR_DEPLOY_TOKEN",
@@ -67,6 +68,7 @@ export function readTrustedBrokerConfig(env: Env): TrustedBrokerConfig {
       quarantineRoot: directory(env, "AIR_PUSH_QUARANTINE_DIR"),
       approvalDirectory: directory(env, "AIR_PUSH_APPROVAL_DIR"),
       operatorPublicKey: required(env, "AIR_OPERATOR_PUBLIC_KEY"),
+      approverPublicKey: required(env, "AIR_PUSH_APPROVER_PUBLIC_KEY"),
       appId: id(env, "AIR_GITHUB_APP_ID"),
       installationId: id(env, "AIR_GITHUB_APP_INSTALLATION_ID"),
       appPrivateKeyPem: required(env, "AIR_GITHUB_APP_PRIVATE_KEY_PEM"),

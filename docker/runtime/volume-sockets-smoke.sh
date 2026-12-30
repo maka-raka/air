@@ -42,6 +42,8 @@ printf 'fixture-read-token' >"$secrets/push_read_token"
 chmod 0644 "$secrets"/push_*
 AIR_SPIKE_OPERATOR_PUBLIC_KEY="$(openssl genpkey -algorithm ED25519 | openssl pkey -pubout -outform DER | base64 | tr -d '\n')"
 export AIR_SPIKE_OPERATOR_PUBLIC_KEY
+AIR_SPIKE_APPROVER_PUBLIC_KEY="$(openssl genpkey -algorithm ED25519 | openssl pkey -pubout -outform DER | base64 | tr -d '\n')"
+export AIR_SPIKE_APPROVER_PUBLIC_KEY
 
 "${compose[@]}" up --detach --wait --wait-timeout 60 push command >/dev/null
 echo "PASS: brokers healthy on volume sockets"

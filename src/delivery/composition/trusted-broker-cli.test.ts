@@ -22,6 +22,9 @@ function environment(root: string) {
     AIR_OPERATOR_PUBLIC_KEY: generateKeyPairSync("ed25519")
       .publicKey.export({ format: "der", type: "spki" })
       .toString("base64"),
+    AIR_PUSH_APPROVER_PUBLIC_KEY: generateKeyPairSync("ed25519")
+      .publicKey.export({ format: "der", type: "spki" })
+      .toString("base64"),
     AIR_GITHUB_APP_ID: "13",
     AIR_GITHUB_APP_INSTALLATION_ID: "17",
     AIR_GITHUB_APP_PRIVATE_KEY_PEM: "fixture",
@@ -104,6 +107,20 @@ describe("readTrustedBrokerConfig", () => {
         }),
       /Broker must not hold AIR_OPERATOR_SIGNING_KEY/,
     );
+  });
+
+  it("refuses the push approver signing key", () => {
+    // Arrange
+    const env = {
+      ...environment(tmpdir()),
+      AIR_PUSH_APPROVER_SIGNING_KEY: "secret",
+    };
+
+    // Act
+    const read = () => readTrustedBrokerConfig(env);
+
+    // Assert
+    assert.throws(read, /Broker must not hold AIR_PUSH_APPROVER_SIGNING_KEY/);
   });
 
   for (const name of [
