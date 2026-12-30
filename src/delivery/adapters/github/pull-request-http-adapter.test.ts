@@ -12,6 +12,7 @@ type Fixture = Readonly<{
   pull?: Readonly<{ state: string; merged?: boolean }> | null;
   runs?: readonly Readonly<{ status: string; conclusion: string | null }>[];
   statuses?: readonly unknown[];
+  runsForbidden?: boolean;
 }>;
 
 const AGENT_ID = 7;
@@ -29,7 +30,20 @@ const OPERATOR_ID = 3;
 const OWNER_ID = 11;
 const REQUIRED = { context: "air/check", creator: OPERATOR_ID };
 
-function adapter(fixture: Fixture, required: RequiredStatus | null = null) {
+type SignedCheck = Readonly<{
+  passes(
+    issue: number,
+    pullRequest: number,
+    sha: string,
+    description: unknown,
+  ): Promise<boolean>;
+}>;
+
+function adapter(
+  fixture: Fixture,
+  required: RequiredStatus | null = null,
+  signedCheck?: SignedCheck,
+) {
   const paths: string[] = [];
   const request: HttpRequest = async (url) => {
     const parsed = new URL(url);
@@ -49,7 +63,9 @@ function adapter(fixture: Fixture, required: RequiredStatus | null = null) {
         ? respond({}, 404)
         : respond({ ...fixture.pull, head: { sha: "abc123" } });
     if (path === "/commits/abc123/check-runs")
-      return respond({ check_runs: slice(fixture.runs ?? []) });
+      return fixture.runsForbidden
+        ? respond({ message: "Resource not accessible" }, 403)
+        : respond({ check_runs: slice(fixture.runs ?? []) });
     if (path === "/commits/abc123/statuses")
       return respond(slice(fixture.statuses ?? []));
     return respond({}, 500);
@@ -62,7 +78,13 @@ function adapter(fixture: Fixture, required: RequiredStatus | null = null) {
   });
   return {
     paths,
-    prs: new GitHubPullRequestHttpAdapter(client, [AGENT_ID], required),
+    prs: new GitHubPullRequestHttpAdapter(
+      client,
+      [AGENT_ID],
+      required,
+      undefined,
+      signedCheck,
+    ),
   };
 }
 
@@ -322,4 +344,43 @@ it("binds the PR evidence to repository, issue branch, base and exact submitted 
     ),
     false,
   );
+
+  it("in lite mode, gates on the signed operator check without reading check runs", async () => {
+    // Arrange
+    const { prs, paths } = adapter(
+      {
+        pull: { state: "open" },
+        runsForbidden: true,
+        statuses: [status("success", "air/check", OPERATOR_ID)],
+      },
+      REQUIRED,
+      { passes: async () => true },
+    );
+
+    // Act
+    const result = await prs.status(57, 8);
+
+    // Assert
+    assert.equal(result.checksGreen, true);
+    assert.ok(!paths.some((path) => path.endsWith("/check-runs")));
+  });
+
+  it("in lite mode, stays red when the operator check is not signed", async () => {
+    // Arrange
+    const { prs } = adapter(
+      {
+        pull: { state: "open" },
+        runsForbidden: true,
+        statuses: [status("success", "air/check", OPERATOR_ID)],
+      },
+      REQUIRED,
+      { passes: async () => false },
+    );
+
+    // Act
+    const result = await prs.status(57, 8);
+
+    // Assert
+    assert.equal(result.checksGreen, false);
+  });
 });
