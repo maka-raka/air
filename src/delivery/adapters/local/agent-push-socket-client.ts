@@ -6,6 +6,8 @@ import { PushBundleProtocol } from "./push-bundle-protocol.js";
 
 export const AgentPushResult = {
   Published: "published",
+  /** The broker validated the commit and keeps it for operator approval. */
+  Held: "held",
   Rejected: "rejected",
   Busy: "busy",
   Uncertain: "uncertain",
@@ -56,6 +58,7 @@ export class AgentPushSocketClient implements PushBundlePublisher {
     try {
       const code = await this.send(metadata, bundle);
       if (code === StatusCodes.NO_CONTENT) return AgentPushResult.Published;
+      if (code === StatusCodes.ACCEPTED) return AgentPushResult.Held;
       if (code === StatusCodes.TOO_MANY_REQUESTS) return AgentPushResult.Busy;
       if (Rejections.has(code)) return AgentPushResult.Rejected;
       return AgentPushResult.Uncertain;

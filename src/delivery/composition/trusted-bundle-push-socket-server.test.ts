@@ -12,11 +12,10 @@ import { request, type OutgoingHttpHeaders } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
-import { MaxPushBundleBytes } from "../adapters/local/trusted-bundle-ingress.js";
 import {
-  BrokerFailure,
-  type BrokerDecision,
-} from "../adapters/local/trusted-push-broker.js";
+  MaxPushBundleBytes,
+  SubmissionOutcome,
+} from "../adapters/local/trusted-bundle-ingress.js";
 import type { PushRequest } from "../adapters/github/trusted-push-broker.js";
 import { BrokerSocketIdentityClient } from "../adapters/local/broker-socket-identity-client.js";
 import { BrokerKind } from "../adapters/local/broker-identity-protocol.js";
@@ -36,7 +35,7 @@ class Fixture {
   readonly ingressDirectory: string;
   readonly server: TrustedBundlePushSocketServer;
   readonly calls: PushRequest[] = [];
-  decision: BrokerDecision = { allowed: true };
+  decision: SubmissionOutcome = SubmissionOutcome.Published;
   gate?: Promise<void>;
   entered?: () => void;
 
@@ -49,7 +48,7 @@ class Fixture {
         ingressDirectory: this.ingressDirectory,
         repositoryId: 42,
       },
-      { publish: (input) => this.publish(input) },
+      { submit: (input) => this.publish(input) },
     );
   }
 
@@ -201,16 +200,14 @@ describe("TrustedBundlePushSocketServer", () => {
 
   it("maps denial and ambiguous publication to generic statuses", async () =>
     withFixture(async (f) => {
-      f.decision = {
-        allowed: false,
-        reason: BrokerFailure.EvidenceUnavailable,
-      };
+      f.decision = SubmissionOutcome.Denied;
       assert.equal(await f.send(), 403);
-      f.decision = {
-        allowed: false,
-        reason: BrokerFailure.PublicationFailed,
-      };
+      f.decision = SubmissionOutcome.Unavailable;
       assert.equal(await f.send(), 503);
+      f.decision = SubmissionOutcome.Held;
+      assert.equal(await f.send(), 202);
+      f.decision = SubmissionOutcome.Full;
+      assert.equal(await f.send(), 429);
       assert.deepEqual(await f.staged(), []);
     }));
 

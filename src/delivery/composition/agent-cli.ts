@@ -576,6 +576,8 @@ export function render({ result, problems = [] }: CliOutcome): string {
 }
 
 export const ExitCode = { Ok: 0, Error: 1, Rejected: 2 } as const;
+/** `air push` only: the broker holds the commit for approval (ADR-0019). */
+export const PushHeldExit = 3;
 
 /**
  * `air gate --check`: one line, then the problems. Exit 2 only when the gate
@@ -737,6 +739,13 @@ async function push(args: readonly string[]): Promise<void> {
   if (result === AgentPushResult.Published) {
     console.log("Broker reported successful publication.");
     process.exitCode = ExitCode.Ok;
+    return;
+  }
+  if (result === AgentPushResult.Held) {
+    console.log(
+      `Held for operator approval: issue #${args[0]} ${args[1]} -> ${args[2]}. Block the build naming both SHAs; do not push again.`,
+    );
+    process.exitCode = PushHeldExit;
     return;
   }
   if (result === AgentPushResult.Uncertain) {

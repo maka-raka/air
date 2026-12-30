@@ -1,7 +1,6 @@
 import { lstat, mkdtemp, open, rm } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import type { PushRequest } from "../github/trusted-push-broker.js";
-import { BrokerFailure, type BrokerDecision } from "./trusted-push-broker.js";
 import { PushBundleProtocol } from "./push-bundle-protocol.js";
 
 export const MaxPushBundleBytes = PushBundleProtocol.MaxBundleBytes;
@@ -13,6 +12,7 @@ const ProposalFields = "expectedHead,issue,newHead,ref,repositoryId";
 
 export const IngressResult = {
   Published: "published",
+  Held: "held",
   Denied: "denied",
   Invalid: "invalid",
   Busy: "busy",
@@ -20,12 +20,34 @@ export const IngressResult = {
 } as const;
 export type IngressResult = (typeof IngressResult)[keyof typeof IngressResult];
 
-export interface BundlePublicationPort {
-  publish(input: {
+/** What the trusted broker did with one submitted bundle (ADR-0019 §1). */
+export const SubmissionOutcome = {
+  Published: "published",
+  /** Validated and kept until an exact-commit approval arrives. */
+  Held: "held",
+  Denied: "denied",
+  /** The held store is full; nothing was kept. */
+  Full: "full",
+  /** Publication may have happened; reconcile the remote ref. */
+  Unavailable: "unavailable",
+} as const;
+export type SubmissionOutcome =
+  (typeof SubmissionOutcome)[keyof typeof SubmissionOutcome];
+
+export interface BundleSubmissionPort {
+  submit(input: {
     bundlePath: string;
     proposal: PushRequest;
-  }): Promise<BrokerDecision>;
+  }): Promise<SubmissionOutcome>;
 }
+
+const Results: Readonly<Record<SubmissionOutcome, IngressResult>> = {
+  [SubmissionOutcome.Published]: IngressResult.Published,
+  [SubmissionOutcome.Held]: IngressResult.Held,
+  [SubmissionOutcome.Denied]: IngressResult.Denied,
+  [SubmissionOutcome.Full]: IngressResult.Busy,
+  [SubmissionOutcome.Unavailable]: IngressResult.Unavailable,
+};
 
 /** Never selects a file or directory named by an untrusted sender. */
 export class TrustedBundleIngress {
@@ -34,7 +56,7 @@ export class TrustedBundleIngress {
   constructor(
     private readonly root: string,
     private readonly repositoryId: number,
-    private readonly publisher: BundlePublicationPort,
+    private readonly broker: BundleSubmissionPort,
   ) {
     if (!isAbsolute(root)) throw new Error("Ingress root must be absolute");
     if (!Number.isSafeInteger(repositoryId) || repositoryId <= 0)
@@ -109,13 +131,7 @@ export class TrustedBundleIngress {
   ): Promise<IngressResult> {
     const complete = await this.snapshot(bundlePath, size, body);
     if (!complete) return IngressResult.Invalid;
-    const decision = await this.publisher.publish({ bundlePath, proposal });
-    if (decision.allowed) return IngressResult.Published;
-    if (decision.reason === BrokerFailure.PublicationFailed)
-      return IngressResult.Unavailable;
-    if (decision.reason === BrokerFailure.QuarantineCleanupFailed)
-      return IngressResult.Unavailable;
-    return IngressResult.Denied;
+    return Results[await this.broker.submit({ bundlePath, proposal })];
   }
 
   private async snapshot(

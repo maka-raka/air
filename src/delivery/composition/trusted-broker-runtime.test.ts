@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
@@ -15,6 +22,8 @@ import {
 } from "../adapters/local/agent-push-socket-client.js";
 import { GitPushBundleBuilder } from "../adapters/local/git-push-bundle-builder.js";
 import { SignedPushApprovalStore } from "../adapters/local/signed-push-approval-store.js";
+import { SubmissionOutcome } from "../adapters/local/trusted-bundle-ingress.js";
+import { HeldOutcome } from "../adapters/local/held-push-proposal-store.js";
 import { BrokerFailure } from "../adapters/local/trusted-push-broker.js";
 import {
   Ed25519RecordSigner,
@@ -31,6 +40,7 @@ const ReadToken = "fixture-read";
 const WriteToken = "fixture-write";
 const AuthEnv = "AIR_GIT_AUTHORIZATION";
 const Now = 1_800_000_000_000;
+const Day = 24 * 60 * 60 * 1000;
 const Keys = generateRecordKeys();
 const OperatorKeys = generateRecordKeys();
 const AppKeys = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -119,7 +129,7 @@ class Fixture {
     };
   }
 
-  async approve() {
+  async approve(proposal = this.input().proposal) {
     const signer = Ed25519RecordSigner.fromBase64(Keys.privateKey);
     const writer = new SignedPushApprovalStore({
       directory: this.approvals,
@@ -128,7 +138,16 @@ class Fixture {
       verifier: signer.verifier,
       now: () => this.now,
     });
-    await writer.approve(this.input().proposal, Now + 60_000);
+    await writer.approve(proposal, this.now + 60_000);
+  }
+
+  held() {
+    return join(this.staging, "held", "12");
+  }
+
+  async outcome() {
+    const text = await readFile(join(this.held(), "outcome.json"), "utf8");
+    return JSON.parse(text) as { outcome: string; newHead: string };
   }
 
   readonly request: HttpRequest = async (url, init) => {
@@ -264,8 +283,8 @@ describe("TrustedBrokerRuntime", () => {
       const client = new AgentPushSocketClient(server.socketPath);
       await server.start();
       try {
-        const denied = await client.publish(proposal, bundle);
-        assert.equal(denied, AgentPushResult.Rejected);
+        const held = await client.publish(proposal, bundle);
+        assert.equal(held, AgentPushResult.Held);
         assert.equal(f.minted, 0);
         await f.approve();
         const published = await client.publish(proposal, bundle);
@@ -273,7 +292,8 @@ describe("TrustedBrokerRuntime", () => {
         assert.equal(f.minted, 1);
         assert.equal(await f.remoteHead(), f.head);
         assert.deepEqual(await readdir(ingressDirectory), []);
-        assert.deepEqual(await readdir(f.staging), []);
+        assert.deepEqual(await readdir(f.staging), ["held"]);
+        assert.equal((await f.outcome()).outcome, HeldOutcome.Published);
       } finally {
         await server.stop();
       }
@@ -383,6 +403,125 @@ describe("TrustedBrokerRuntime", () => {
       assert.equal(f.minted, 0);
       assert.equal(f.pushes, 0);
       assert.equal(await f.remoteHead(), f.base);
+      assert.deepEqual(await readdir(f.staging), []);
+    }));
+});
+
+describe("TrustedBrokerRuntime held proposals", () => {
+  it("holds a valid unapproved commit without a write credential", async () =>
+    withFixture(async (f) => {
+      // Act
+      const outcome = await f.runtime().submit(f.input());
+
+      // Assert
+      assert.equal(outcome, SubmissionOutcome.Held);
+      assert.equal(f.fetched, 1);
+      assert.equal(f.minted, 0);
+      assert.equal(await f.remoteHead(), f.base);
+      assert.deepEqual((await readdir(f.held())).sort(), [
+        "outcome.json",
+        "proposal.bundle",
+        "proposal.json",
+      ]);
+      assert.equal((await f.outcome()).outcome, HeldOutcome.Held);
+    }));
+
+  it("publishes the held commit once it is approved", async () =>
+    withFixture(async (f) => {
+      // Arrange
+      const runtime = f.runtime();
+      await runtime.submit(f.input());
+      await runtime.scan();
+      const before = f.minted;
+      await f.approve();
+
+      // Act
+      await runtime.scan();
+
+      // Assert
+      assert.equal(before, 0);
+      assert.equal(f.minted, 1);
+      assert.equal(await f.remoteHead(), f.head);
+      assert.equal((await f.outcome()).outcome, HeldOutcome.Published);
+      assert.deepEqual((await readdir(f.held())).sort(), [
+        "outcome.json",
+        "proposal.json",
+      ]);
+    }));
+
+  it("replaces the issue's held commit, so the old tuple can't publish", async () =>
+    withFixture(async (f) => {
+      // Arrange
+      const runtime = f.runtime();
+      const first = f.input();
+      await runtime.submit(first);
+      const second = await f.commit("src/next.ts", "next");
+      await f.git([
+        "-C",
+        f.source,
+        "bundle",
+        "create",
+        f.bundle + "2",
+        "--all",
+      ]);
+      const replacement = {
+        bundlePath: f.bundle + "2",
+        proposal: { ...first.proposal, newHead: second },
+      };
+
+      // Act
+      const outcome = await runtime.submit(replacement);
+      await f.approve(first.proposal);
+      await runtime.scan();
+
+      // Assert
+      assert.equal(outcome, SubmissionOutcome.Held);
+      assert.equal(f.minted, 0);
+      assert.equal(await f.remoteHead(), f.base);
+      assert.equal((await f.outcome()).newHead, second);
+      assert.equal((await f.outcome()).outcome, HeldOutcome.Held);
+    }));
+
+  it("expires a held commit after a day without publishing it", async () =>
+    withFixture(async (f) => {
+      // Arrange
+      const runtime = f.runtime();
+      await runtime.submit(f.input());
+      f.now = Now + Day;
+      await f.approve();
+
+      // Act
+      await runtime.scan();
+
+      // Assert
+      assert.equal(f.minted, 0);
+      assert.equal(await f.remoteHead(), f.base);
+      assert.equal((await f.outcome()).outcome, HeldOutcome.Expired);
+    }));
+
+  it("never holds a commit that changes a protected path", async () =>
+    withProtectedFixture(async (f) => {
+      // Act
+      const outcome = await f.runtime().submit(f.input());
+
+      // Assert
+      assert.equal(outcome, SubmissionOutcome.Denied);
+      assert.equal(f.minted, 0);
+      assert.deepEqual(await readdir(f.staging), []);
+    }));
+
+  it("refuses to hold when the remote head moved", async () =>
+    withFixture(async (f) => {
+      // Arrange
+      const input = f.input();
+      const stale = { ...input.proposal, expectedHead: f.head };
+
+      // Act
+      const outcome = await f.runtime().submit({ ...input, proposal: stale });
+
+      // Assert
+      assert.equal(outcome, SubmissionOutcome.Denied);
+      assert.equal(f.fetched, 0);
       assert.deepEqual(await readdir(f.staging), []);
     }));
 });

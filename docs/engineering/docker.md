@@ -389,8 +389,14 @@ Each issue needs its branch before an approver posts `/air initialize`: a
 broker-only agent refuses to create `air/issue-<n>` itself. Provision it from
 the reviewed default-branch head with the push role's configuration only, as
 described in [Trusted initial issue branch provisioning](#trusted-initial-issue-branch-provisioning).
-The managed pilot does not yet issue exact-commit push approvals or open the
-pull request, so a build stops blocked after the agent's local commit (#251).
+At build the agent runs `air push`. The push broker validates the commit
+fully and, without an approval, holds it in the quarantine volume
+(`held/<issue>/`, one per issue, at most 8, for 24 hours) and answers
+`202`; `air push` exits 3 and the agent blocks the build naming both SHAs
+(ADR-0019 §1). Every few seconds the broker publishes a held commit whose
+exact tuple has a valid approval, after repeating every check, and records
+the outcome beside it. The managed pilot has no host command yet to review
+or approve a held commit, nor does it open the pull request (#251).
 
 Startup refuses any retained container of this repository, including the
 stopped agents of earlier issues. Inspect and keep what you need as

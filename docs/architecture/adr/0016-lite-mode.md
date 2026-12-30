@@ -343,7 +343,9 @@ authorization boundary; the receiver independently validates every object.
 
 The client sends exactly one binary POST over the configured Unix socket
 using the shared bounded protocol; no agent token, filesystem path or
-caller evidence goes on the wire. A complete 204 is success. Explicit
+caller evidence goes on the wire. A complete 204 is success. A 202 means the
+broker validated the commit and holds it for an exact-commit approval
+(ADR-0019); the command exits 3 and must not be repeated. Explicit
 rejection/busy yields exit 2. Missing socket, transport error, timeout or
 unknown server result yields exit 1 with an uncertain-outcome message,
 even if the failure might have preceded publication. Never retry blindly

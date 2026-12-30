@@ -21,6 +21,8 @@ export type TrustedBrokerConfig = Readonly<{
 }>;
 
 const PrivateDirectory = 0o700;
+/** How often held proposals are checked for an approval (ADR-0019 §1). */
+const HeldScanIntervalMs = 5_000;
 const PermissionMask = 0o777;
 const PositiveDecimal = /^[1-9][0-9]*$/;
 const ForbiddenCredentials = [
@@ -116,20 +118,24 @@ export async function runTrustedBroker(
   ready: () => void = () => undefined,
 ): Promise<void> {
   await verifyTrustedBrokerDirectories(config);
-  const server = new TrustedBundlePushSocketServer(
-    config.socket,
-    new TrustedBrokerRuntime(config.runtime),
-  );
+  const runtime = new TrustedBrokerRuntime(config.runtime);
+  const server = new TrustedBundlePushSocketServer(config.socket, runtime);
   if (signal.aborted) return;
   await server.start();
+  // A failed scan leaves every held proposal held; the next one retries.
+  const scan = () => void runtime.scan().catch(() => undefined);
+  const timer = setInterval(scan, HeldScanIntervalMs);
   try {
+    scan();
     if (!signal.aborted) ready();
     await new Promise<void>((resolve) => {
       signal.addEventListener("abort", () => resolve(), { once: true });
       if (signal.aborted) resolve();
     });
   } finally {
+    clearInterval(timer);
     await server.stop();
+    await runtime.drain();
   }
 }
 

@@ -2,7 +2,6 @@ import {
   composeIntegrityAdmission,
   type IntegrityConfig,
 } from "./branch-integrity.js";
-import { BrokerFailure } from "../adapters/local/trusted-push-broker.js";
 import { GitHubAppInstallationTokenIssuer } from "../adapters/github/github-app-installation-token-issuer.js";
 import { GitHubAppQuarantinedPublisher } from "../adapters/github/github-app-quarantined-publisher.js";
 import { GitHubFreshSeedSessionFactory } from "../adapters/github/github-fresh-seed-session-factory.js";
@@ -16,11 +15,23 @@ import {
   GitLeaseTransport,
   type GitLeaseCommand,
 } from "../adapters/local/git-lease-transport.js";
+import {
+  HeldOutcome,
+  HeldPushProposalStore,
+  HoldResult,
+  type HeldProposal,
+} from "../adapters/local/held-push-proposal-store.js";
 import { SignedPushApprovalStore } from "../adapters/local/signed-push-approval-store.js";
 import {
+  SubmissionOutcome,
+  type BundleSubmissionPort,
+} from "../adapters/local/trusted-bundle-ingress.js";
+import {
+  BrokerFailure,
   TrustedPushBroker,
   type BrokerDecision,
 } from "../adapters/local/trusted-push-broker.js";
+import { PushDecisionReason } from "../adapters/github/push-authorization-policy.js";
 import { TrustedPushValidationPipeline } from "../adapters/local/trusted-push-validation-pipeline.js";
 import { Ed25519RecordVerifier } from "../adapters/signature/record-signature.js";
 
@@ -53,14 +64,28 @@ type TrustedBrokerTransport = Readonly<{
   now?: () => number;
 }>;
 
+/** Failures a later scan can get past: the held proposal stays held. */
+const Retryable: ReadonlySet<string> = new Set([
+  BrokerFailure.EvidenceUnavailable,
+  BrokerFailure.QuarantineUnavailable,
+]);
+const Uncertainty: ReadonlySet<string> = new Set([
+  BrokerFailure.PublicationFailed,
+  BrokerFailure.QuarantineCleanupFailed,
+]);
+
 /**
  * Trusted-only composition root. No listener, agent CLI, or environment-file
  * loading. The caller is responsible for OS isolation and trusted ingress.
  * Never instantiate this runtime in the agent process.
  */
-export class TrustedBrokerRuntime {
+export class TrustedBrokerRuntime implements BundleSubmissionPort {
   private readonly broker: TrustedPushBroker;
   private readonly verifyIntegrity: () => Promise<void>;
+  private readonly approvals: SignedPushApprovalStore;
+  private readonly held: HeldPushProposalStore;
+  /** One staging or publication at a time, across uploads and scans. */
+  private queue: Promise<unknown> = Promise.resolve();
 
   constructor(
     options: TrustedBrokerRuntimeOptions,
@@ -92,7 +117,7 @@ export class TrustedBrokerRuntime {
     this.verifyIntegrity = admission
       ? () => admission.verify()
       : async () => {};
-    const approvals = new SignedPushApprovalStore({
+    const approvals = (this.approvals = new SignedPushApprovalStore({
       directory: options.approvalDirectory,
       repositoryId: repository.repositoryId,
       verifier: Ed25519RecordVerifier.fromBase64(
@@ -100,7 +125,12 @@ export class TrustedBrokerRuntime {
         "AIR_PUSH_APPROVER_PUBLIC_KEY",
       ),
       now: transport.now,
-    });
+    }));
+    this.held = new HeldPushProposalStore(
+      options.quarantineRoot,
+      repository.repositoryId,
+      transport.now,
+    );
     const evidence = new GitHubQuarantinePushEvidenceProvider(
       client,
       approvals,
@@ -141,6 +171,38 @@ export class TrustedBrokerRuntime {
     );
   }
 
+  /**
+   * An approved bundle is published now; an unapproved one that passes every
+   * check is held for approval (ADR-0019 §1).
+   */
+  async submit(input: TrustedBrokerInput): Promise<SubmissionOutcome> {
+    return this.serial(async () => {
+      if (await this.approved(input.proposal)) {
+        const decision = await this.publish(input);
+        await this.settle(input.proposal, decision);
+        return this.submission(decision);
+      }
+      if (!(await this.integrityAllowed())) return SubmissionOutcome.Denied;
+      const decision = await this.broker.hold(this.request(input));
+      if (!decision.allowed) return this.submission(decision);
+      const held = await this.held.hold(input.bundlePath, input.proposal);
+      if (held === HoldResult.Full) return SubmissionOutcome.Full;
+      return SubmissionOutcome.Held;
+    });
+  }
+
+  /** Publishes held proposals that are now approved and ends expired ones. */
+  async scan(): Promise<void> {
+    await this.serial(async () => {
+      for (const item of await this.held.pending()) await this.release(item);
+    });
+  }
+
+  /** Resolves once no upload or scan is running. */
+  async drain(): Promise<void> {
+    await this.queue;
+  }
+
   async evaluate(input: TrustedBrokerInput): Promise<BrokerDecision> {
     if (!(await this.integrityAllowed()))
       return { allowed: false, reason: BrokerFailure.EvidenceUnavailable };
@@ -151,6 +213,55 @@ export class TrustedBrokerRuntime {
     if (!(await this.integrityAllowed()))
       return { allowed: false, reason: BrokerFailure.EvidenceUnavailable };
     return this.broker.publish(this.request(input));
+  }
+
+  private async release(item: HeldProposal): Promise<void> {
+    if (this.held.expired(item))
+      return this.held.settle(item.proposal, HeldOutcome.Expired);
+    if (!(await this.approved(item.proposal))) return;
+    const decision = await this.publish(item);
+    await this.settle(item.proposal, decision);
+  }
+
+  /** Records the end of a held proposal with this tuple, if there is one. */
+  private async settle(
+    proposal: PushRequest,
+    decision: BrokerDecision,
+  ): Promise<void> {
+    const outcome = this.heldOutcome(decision);
+    if (outcome) await this.held.settle(proposal, outcome);
+  }
+
+  private heldOutcome(decision: BrokerDecision): HeldOutcome | null {
+    if (decision.allowed) return HeldOutcome.Published;
+    if (Retryable.has(decision.reason)) return null;
+    if (Uncertainty.has(decision.reason)) return HeldOutcome.Uncertain;
+    if (decision.reason === PushDecisionReason.StaleHead)
+      return HeldOutcome.Stale;
+    return HeldOutcome.Refused;
+  }
+
+  private submission(decision: BrokerDecision): SubmissionOutcome {
+    if (decision.allowed) return SubmissionOutcome.Published;
+    if (Uncertainty.has(decision.reason)) return SubmissionOutcome.Unavailable;
+    return SubmissionOutcome.Denied;
+  }
+
+  private async approved(proposal: PushRequest): Promise<boolean> {
+    try {
+      const approval = await this.approvals.approved(proposal);
+      if (!approval) return false;
+      if (approval.expectedHead !== proposal.expectedHead) return false;
+      return approval.approvedCommit === proposal.newHead;
+    } catch {
+      return false;
+    }
+  }
+
+  private serial<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(task, task);
+    this.queue = run.catch(() => undefined);
+    return run;
   }
 
   private async integrityAllowed(): Promise<boolean> {

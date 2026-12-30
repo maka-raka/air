@@ -38,7 +38,19 @@ export type TrustedPushRequest = Readonly<{
  */
 export abstract class TrustedPushEvidenceProvider {
   abstract load(proposal: PushProposal): Promise<PushEvidence | null>;
+
+  /**
+   * Remote evidence for validating a proposal that waits for an approval
+   * (ADR-0019 §1). It stands in for the approval only during validation;
+   * publication always loads approved evidence again. None by default.
+   */
+  async candidate(proposal: PushProposal): Promise<PushEvidence | null> {
+    void proposal;
+    return null;
+  }
 }
+
+type EvidenceLoader = (proposal: PushProposal) => Promise<PushEvidence | null>;
 
 /**
  * Trusted-only broker. Every operation owns one disposable quarantine.
@@ -55,24 +67,41 @@ export class TrustedPushBroker {
   async publish(request: TrustedPushRequest): Promise<BrokerDecision> {
     if (!this.publisher)
       return { allowed: false, reason: BrokerFailure.PublicationFailed };
-    return this.run(request, (session, proposal) =>
+    return this.run(request, this.approved, (session, proposal) =>
       this.publishValidated(session, proposal),
     );
   }
 
   async evaluate(request: TrustedPushRequest): Promise<BrokerDecision> {
-    return this.run(request, async () => ({ allowed: true }));
+    return this.run(request, this.approved, async () => ({ allowed: true }));
   }
+
+  /** Validates a proposal that has no approval yet. Never publishes. */
+  async hold(request: TrustedPushRequest): Promise<BrokerDecision> {
+    return this.run(request, this.candidate, async () => ({ allowed: true }));
+  }
+
+  private readonly approved: EvidenceLoader = (proposal) =>
+    this.loadEvidence(proposal);
+
+  private readonly candidate: EvidenceLoader = async (proposal) => {
+    try {
+      return await this.evidenceProvider.candidate(proposal);
+    } catch {
+      return null;
+    }
+  };
 
   private async run(
     input: TrustedPushRequest,
+    load: EvidenceLoader,
     validated: (
       session: QuarantineSession,
       proposal: PushProposal,
     ) => Promise<BrokerDecision>,
   ): Promise<BrokerDecision> {
     const request = this.snapshot(input);
-    const evidence = await this.loadEvidence(request.proposal);
+    const evidence = await load(request.proposal);
     if (!evidence)
       return { allowed: false, reason: BrokerFailure.EvidenceUnavailable };
     const authorized = new PushAuthorizationPolicy().authorize(
