@@ -1,4 +1,7 @@
-import type { BranchHistoryPort } from "../../application/default-branch-integrity.js";
+import {
+  MergeEvidence,
+  type BranchHistoryPort,
+} from "../../application/default-branch-integrity.js";
 import {
   GitHubRestClient,
   HttpMethod,
@@ -56,16 +59,19 @@ export class GitHubDefaultBranchHistory implements BranchHistoryPort {
     return revision(first.sha);
   }
 
+  /** No associated PR yet is `Pending`: GitHub indexes a merge commit's PR
+   * asynchronously, seconds after the merge. */
   async approvedMerge(
     sha: string,
     approverIds: readonly number[],
-  ): Promise<boolean> {
+  ): Promise<MergeEvidence> {
     const associations = await this.client.call(
       HttpMethod.Get,
       `/commits/${revision(sha)}/pulls?per_page=100`,
     );
     if (!Array.isArray(associations))
       throw invalidResponse("Missing merge evidence");
+    if (associations.length === 0) return MergeEvidence.Pending;
     for (const candidate of associations) {
       if (!object(candidate) || !positive(candidate.number))
         throw invalidResponse("Invalid merge association");
@@ -73,9 +79,10 @@ export class GitHubDefaultBranchHistory implements BranchHistoryPort {
         HttpMethod.Get,
         `/pulls/${candidate.number}`,
       );
-      if (this.matches(details, sha, approverIds)) return true;
+      if (this.matches(details, sha, approverIds))
+        return MergeEvidence.Approved;
     }
-    return false;
+    return MergeEvidence.Unapproved;
   }
 
   private matches(
