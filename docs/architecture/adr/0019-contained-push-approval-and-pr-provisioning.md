@@ -92,14 +92,16 @@ Output is bounded to 2 MiB with an explicit truncation notice. Control character
 
 The broker reports each held proposal's outcome (`held`, `published`, `stale`, `expired`, `replaced`) as a small record in the `held/<issue>/` directory, and `push-review` reads that record. No new socket is opened between the host and a role.
 
-### 4. A sixth, optional role opens the PR
+### 4. The push broker opens the PR, with no new role
 
-- **A separate `pr` role opens the PR.** It holds only the PR App credentials: `AIR_PR_APP_ID`, `AIR_PR_APP_INSTALLATION_ID` and `AIR_PR_APP_PRIVATE_KEY_PEM`. Admission verifies the App's exact permission profile on the target repository: Pull requests write, Contents read, Issues read, and nothing else.
-- **The push broker requests a PR without contacting the `pr` role.** After a successful publication, it writes one request record `{ issue, head }` into a new `pr-requests` volume. The `pr` role mounts only that volume. The push broker keeps refusing the PR App key, as it does today.
-- **The `pr` role pins the published head.** It calls `GitHubIssuePullRequestProvisioner.provision` with the published head as `expectedHead` and the current default-branch head as `expectedBase`, read once and pinned. The PR has the fixed title and `AIR-Issue: #<n>`. It is never updated or merged.
+Opening the PR needs no new role. The approver decided this in review of this ADR, as #261 proposes.
+
+- **The push role gets an optional, separate PR App.** Its credentials are `AIR_PR_APP_ID`, `AIR_PR_APP_INSTALLATION_ID` and `AIR_PR_APP_PRIVATE_KEY_PEM`, mounted as Compose secrets in the push role only. The push App keeps only Contents: write. Admission verifies the PR App's exact permission profile on the target repository: Pull requests write, Contents read, Issues read, and nothing else. Admission also refuses a PR App that is the same App as the push App.
+- **The PR App is used only after a publication.** The broker's credential guard stops refusing the PR App key. The broker requests a PR App token only after a successful publication, never on the ingress or validation path. It uses no agent-supplied input beyond the already verified issue number and the published head.
+- **The broker pins the published head.** It calls `GitHubIssuePullRequestProvisioner.provision` with the published head as `expectedHead` and the current default-branch head as `expectedBase`, read once and pinned. The PR has the fixed title and `AIR-Issue: #<n>`. It is never updated or merged.
 - **Existing or unclear PRs.** A matching open PR is a no-op. An ambiguous outcome is `reconcile-required` for the operator, and the request is kept rather than retried.
 - **Failures don't touch the push.** A failure to open the PR never reverts or fails the push. It is reported in `air status` and the console.
-- **The role is optional.** Without the `pr` role file, nothing changes: the operator opens the PR with `trusted-pull-request-provision-cli`, as today.
+- **The PR App is optional.** Without its credentials in the push role, nothing changes: the operator opens the PR with `trusted-pull-request-provision-cli`, as today.
 
 The agent gets no PR permission. An AIR-opened PR is not a review or merge approval.
 
@@ -131,14 +133,12 @@ Further changes repeat the held-proposal cycle.
   - `TrustedPushBroker` gains `hold` and a scan that calls the existing `publish` path.
   - The bundle ingress maps "no approval" to held (`202`) instead of denied.
   - `SignedPushApprovalStore` verifies with the approver public key.
-  - `PullRequestRequestQueue`: a file queue on the `pr-requests` volume. The push broker writes it and the `pr` role reads it.
-- **Adapters (GitHub):** `GitHubIssuePullRequestProvisioner` is reused unchanged.
+- **Adapters (GitHub):** `GitHubIssuePullRequestProvisioner` and `GitHubAppPullRequestTokenIssuer` are reused unchanged. The push broker composition calls them after a successful publication.
 - **Composition:**
   - New one-shot entrypoints `push-review-cli` and `push-approval-import-cli`.
-  - The `pr` role entrypoint is `trusted-pull-request-role-cli`.
   - The host commands `air push-review` and `air push-approve` go in the host CLI.
-  - `RuntimeComposePlan` gains the `pr` role, the two one-shot services and the `pr-requests` volume.
-  - `RuntimeRoleSchema` gains the optional `pr` role and `AIR_PUSH_APPROVER_PUBLIC_KEY` in `push`.
+  - `RuntimeComposePlan` gains the two one-shot services. The roles stay the five of ADR-0018.
+  - `RuntimeRoleSchema` gains `AIR_PUSH_APPROVER_PUBLIC_KEY` and the optional PR App variables in `push`.
 - **Dependencies:** no new packages. The architecture model needs no new layer or dependency rule. If an implementation slice needs one, it comes back here for review.
 
 ## Trust boundaries
@@ -146,14 +146,14 @@ Further changes repeat the held-proposal cycle.
 - **Agent to push broker.** No change in what the agent can send. The only new outcome it can observe is `held`. The agent never reads held proposals, approvals or outcome records.
 - **Host to volumes.** The host writes into a volume only through `push-approval`. That service has no credential and no network. Everything it writes is either verified (by the service and again by the broker) or refused. The host reads a volume only through `push-review`, which mounts the held subpath read-only.
 - **Approver key.** It is only on the host, in a file and in the short-lived `air push-approve` process. No role and no container holds it. A compromised poller can no longer sign a push approval. A compromised push broker can publish only what it already could: it holds the push App, and the approval was never what stood between it and GitHub.
-- **Push broker to `pr` role.** It is one-way, through a request file. The `pr` role re-reads the heads from GitHub and pins them, so a forged request can at most open a PR for a branch head that already exists.
+- **Two write capabilities in the push broker.** The push broker is the only trusted process that parses agent-supplied bytes, and it now holds two write Apps: Contents and Pull requests. This is accepted to avoid a sixth role. The PR App can only open a PR, never change code or merge. Its token is requested only after a publication, and the PR it opens still needs human review and merge.
 - **Review content.** Everything `push-review` prints is agent-authored. It is escaped, bounded and labelled. `--export` writes outside the project's checkout and never runs git in it.
 
 ## Consequences
 
 - Build no longer depends on an agent retry window or on extracting containers. The operator can review and approve hours later, within the 24-hour hold.
 - Each published change costs one operator review and one approval command. That is the price of `manual` mode until #259 is decided.
-- One more key pair per repository, generated by onboarding, and one more optional role.
+- One more key pair per repository, generated by onboarding, and optional PR App credentials in the push role. The runtime keeps five roles.
 - Existing push approvals signed with the operator key stop working when the broker switches keys. The switch happens with the release that introduces the approver key, and the release notes name it.
 - The poller still holds the operator signing key for its own records. That is now outside the push path, and the threat model should keep tracking it.
 
@@ -172,9 +172,9 @@ Each slice keeps `npm run quality:check` green and its CI smoke tests in step.
 3. **One-shot services and host commands.**
    - `push-review` and `push-approval` in the Compose plan, and `air push-review` and `air push-approve`.
    - A credential-free smoke test in both native Docker CI jobs and on Docker Desktop. It holds a fixture bundle, reviews it, approves it with a fixture key and sees the broker record the approval. This meets #251's requirement that CI cover the approval channel without credentials.
-4. **`pr` role.**
-   - The optional role file, the permission-profile admission, the request queue, and the role entrypoint with idempotent and ambiguous outcomes.
-   - The fixture smoke test checks that the role mounts only its volume and secrets.
+4. **PR provisioning in the push broker.**
+   - The optional PR App variables in the push role, the permission-profile admission, and the call after publication with idempotent and ambiguous outcomes.
+   - Tests: no PR App token is requested on a held, denied or failed push; a failed PR never fails the push.
 5. **Agent skill and context.** Update the build step in `templates/claude/skills/air-delivery/SKILL.md`:
    - a held push blocks the build with both SHAs;
    - a resumed build uses the published head and the AIR-opened PR;
@@ -193,6 +193,6 @@ Each slice keeps `npm run quality:check` green and its CI smoke tests in step.
 - **Keep signing with the operator key.** That key is already in the long-running poller, so issuing approvals on the host would add no protection. Rejected.
 - **A host-to-broker control socket for approvals.** On Docker Desktop the host can't reach a volume socket, so a socket would need a TCP listener or a relay, which ADR-0018 rejected. Rejected.
 - **Sign approvals inside a one-shot container that receives the key as a secret.** The key would then exist briefly in the VM and in a Compose secret file. Signing on the host is simpler and keeps the key where it already is. Rejected.
-- **The PR App in the push role (#261 as proposed).** The push broker is the only trusted process that parses agent-supplied bytes. It should hold one write capability, not two. Its credential guard already refuses the PR App key. Rejected in favour of a separate role. The behaviour #261 asks for is kept.
-- **The PR App in the poller.** The poller already holds the operator token and signing key. Rejected for the same reason.
+- **A sixth `pr` role with only the PR App.** It would keep one write capability per process, but it adds a role, a volume and a request queue to the managed lifecycle. Rejected by the approver: opening the PR needs no new role.
+- **The PR App in the poller.** The poller already holds the operator token and signing key. Rejected.
 - **A Checks App so the gate can read check runs.** #267 settled this for lite mode, and admission accepts only lite private targets. Not needed now.
