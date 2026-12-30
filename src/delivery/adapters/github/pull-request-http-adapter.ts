@@ -214,12 +214,17 @@ export class GitHubPullRequestHttpAdapter implements PullRequestStatusPort {
     issue: number | undefined,
     pullRequest: number,
   ): Promise<boolean> {
+    // Lite mode trusts only the operator's signed `air/check` status and never
+    // reads check runs: fine-grained tokens cannot read them in a private
+    // repository (#255), and lite runs no CI it relies on.
     const [runs, statuses] = await Promise.all([
-      this.list(`/commits/${sha}/check-runs`, (data) => {
-        if (!object(data) || !Array.isArray(data.check_runs))
-          throw invalidResponse("Invalid check runs payload");
-        return data.check_runs;
-      }),
+      this.signedCheck
+        ? []
+        : this.list(`/commits/${sha}/check-runs`, (data) => {
+            if (!object(data) || !Array.isArray(data.check_runs))
+              throw invalidResponse("Invalid check runs payload");
+            return data.check_runs;
+          }),
       this.list(`/commits/${sha}/statuses`, (data) => {
         if (!Array.isArray(data))
           throw invalidResponse("Invalid commit status payload");
