@@ -286,7 +286,8 @@ test("requires a private push approver key that matches the push role", async ()
       `AIR_PUSH_APPROVER_SIGNING_KEY=${approver.privateKey}\nAIR_GITHUB_TOKEN=x`,
     );
     await assert.rejects(read(), /must hold only/);
-    await writeFile(file, "AIR_PUSH_APPROVER_SIGNING_KEY=bm90LWEta2V5");
+    const notAKey = Buffer.from("not-a-key").toString("base64");
+    await writeFile(file, `AIR_PUSH_APPROVER_SIGNING_KEY=${notAKey}`);
     await assert.rejects(read(), /Invalid AIR_PUSH_APPROVER_SIGNING_KEY/);
     await writeFile(
       file,
