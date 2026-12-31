@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { RuntimeRole } from "../../application/supervise-runtime.js";
 import {
+  OneShot,
   RuntimeComposePlan,
   RuntimeSecrets,
   type RuntimeHost,
@@ -295,4 +296,72 @@ test("refuses a mutable runtime image and unsafe host facts", () => {
 
   // Assert
   for (const attempt of renders) assert.throws(attempt);
+});
+
+test("one-shot review mounts only the held subpath, read-only, with no network or secret", () => {
+  // Arrange
+  const plan = new RuntimeComposePlan();
+
+  // Act
+  const rendered = JSON.parse(
+    plan.renderOneShot(lock, OneShot.Review, {
+      repositoryId: 42,
+      approverPublicKey: "approver-public",
+    }),
+  );
+
+  // Assert
+  const service = rendered.services["push-review"];
+  assert.equal(service.network_mode, "none");
+  assert.equal(service.read_only, true);
+  assert.deepEqual(service.cap_drop, ["ALL"]);
+  assert.equal(service.user, "1000:1000");
+  assert.equal(service.secrets, undefined);
+  assert.deepEqual(service.volumes, [
+    {
+      type: "volume",
+      source: "push-quarantine",
+      target: "/air/push/review/held",
+      read_only: true,
+      volume: { subpath: "held" },
+    },
+  ]);
+  assert.equal(service.environment.AIR_PUSH_APPROVER_PUBLIC_KEY, undefined);
+  assert.deepEqual(rendered.volumes, {
+    "push-quarantine": { external: true, name: `${project}_push-quarantine` },
+  });
+});
+
+test("one-shot approval writes only the approvals volume and holds only the public key", () => {
+  // Arrange
+  const plan = new RuntimeComposePlan();
+
+  // Act
+  const rendered = JSON.parse(
+    plan.renderOneShot(lock, OneShot.Approval, {
+      repositoryId: 42,
+      approverPublicKey: "approver-public",
+    }),
+  );
+
+  // Assert
+  const service = rendered.services["push-approval"];
+  assert.equal(service.network_mode, "none");
+  assert.deepEqual(service.volumes, [
+    {
+      type: "volume",
+      source: "push-approvals",
+      target: "/air/push/approvals",
+      read_only: false,
+    },
+  ]);
+  assert.deepEqual(Object.keys(service.environment).sort(), [
+    "AIR_PUSH_APPROVAL_DIR",
+    "AIR_PUSH_APPROVER_PUBLIC_KEY",
+    "AIR_PUSH_REPOSITORY_ID",
+    "HOME",
+  ]);
+  assert.deepEqual(rendered.volumes, {
+    "push-approvals": { external: true, name: `${project}_push-approvals` },
+  });
 });

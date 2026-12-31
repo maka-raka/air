@@ -330,3 +330,56 @@ describe("GitHubQuarantinePushEvidenceProvider", () => {
       assert.equal(await provider.load(proposal), null);
     }));
 });
+
+describe("SignedPushApprovalStore transport (ADR-0019 §3)", () => {
+  it("imports a host-signed envelope with the public key only", async () =>
+    withFixture(async (f) => {
+      // Arrange
+      const envelope = f.writer.sign(Proposal, Now + 60_000);
+
+      // Act
+      const imported = await f.reader.import(envelope);
+
+      // Assert
+      assert.deepEqual(imported, Proposal);
+      assert.deepEqual(await f.reader.approved(Proposal), Binding);
+    }));
+
+  it("refuses a tampered, foreign-key or expired envelope", async () =>
+    withFixture(async (f) => {
+      // Arrange
+      const envelope = f.writer.sign(Proposal, Now + 60_000);
+      const other = Ed25519RecordSigner.fromBase64(
+        generateRecordKeys().privateKey,
+      );
+      const foreign = new SignedPushApprovalStore({
+        directory: f.root,
+        repositoryId: 42,
+        signer: other,
+        verifier: other.verifier,
+        now: () => f.now,
+      }).sign(Proposal, Now + 60_000);
+      const tampered = {
+        ...envelope,
+        encoded: envelope.encoded.replace("b".repeat(40), "c".repeat(40)),
+      };
+
+      // Act and Assert
+      await assert.rejects(f.reader.import(tampered), /signature/);
+      await assert.rejects(f.reader.import(foreign), /signature/);
+      f.now = Now + 60_000;
+      await assert.rejects(f.reader.import(envelope), /expired/);
+      assert.deepEqual(await readdir(f.root), []);
+    }));
+
+  it("signs without touching the directory", async () =>
+    withFixture(async (f) => {
+      // Act
+      const envelope = f.writer.sign(Proposal, Now + 60_000);
+
+      // Assert
+      assert.equal(typeof envelope.signature, "string");
+      assert.deepEqual(await readdir(f.root), []);
+      assert.throws(() => f.reader.sign(Proposal, Now + 60_000), /operator/);
+    }));
+});

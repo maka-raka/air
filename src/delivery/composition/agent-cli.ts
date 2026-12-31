@@ -84,6 +84,7 @@ import { RuntimeAction } from "../application/runtime-control.js";
 import { runtimeControlCommand } from "./runtime-control-cli.js";
 import { dockerRuntimeCommand, setupRuntime } from "./runtime-release-cli.js";
 import { runRuntimeOnboard } from "./runtime-onboard-cli.js";
+import { runPushApprove, runPushReview } from "./runtime-push-approval-cli.js";
 import { AgentCommandSocketClient } from "../adapters/local/agent-command-socket-client.js";
 import type { AgentCommandReply } from "../adapters/local/agent-command-protocol.js";
 
@@ -116,6 +117,10 @@ export const AgentCliCommand = {
   Onboard: "onboard",
   /** Read-only start preflight. */
   Up: "up",
+  /** Shows a commit the push broker holds for approval (ADR-0019). */
+  PushReview: "push-review",
+  /** Approves exactly that held commit, signed on this host. */
+  PushApprove: "push-approve",
   /** `air audit verify <file>`: checks an audit log's hash chain. */
   Audit: "audit",
 } as const;
@@ -168,6 +173,8 @@ export const USAGE = `Usage:
   air setup --roles <absolute-new-role-directory>
   air setup <manifest-file> <approved-commit-sha>
   air up --check <manifest-file> <approved-commit-sha> <role-env-directory>
+  air push-review <manifest-file> <approved-commit-sha> <role-env-directory> <issue> [--export <new-bundle-file>]
+  air push-approve <manifest-file> <approved-commit-sha> <role-env-directory> <issue> <expected-head> <reviewed-new-head> --confirm-reviewed
   air up --pilot <manifest-file> <approved-commit-sha> <role-env-directory> --host-accepted
   air status <repository-id>
   air logs <repository-id>
@@ -846,6 +853,14 @@ async function main(): Promise<void> {
   }
   if (argv[0] === AgentCliCommand.Up) {
     console.log(await runRuntimeUp(argv.slice(1)));
+    return;
+  }
+  if (argv[0] === AgentCliCommand.PushReview) {
+    process.stdout.write(await runPushReview(argv.slice(1)));
+    return;
+  }
+  if (argv[0] === AgentCliCommand.PushApprove) {
+    console.log(await runPushApprove(argv.slice(1)));
     return;
   }
   if (argv[0] === AgentCliCommand.Onboard) {

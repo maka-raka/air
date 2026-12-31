@@ -68,6 +68,10 @@ Two operator commands join the host control plane. Each runs the work that needs
 
 Both services have a read-only root and drop all capabilities. Compose runs them with `run --rm --no-deps`, and they exit when done. The supervisor's control socket and the long-running roles are not involved.
 
+Both commands take the managed form, `<manifest-file> <approved-commit-sha> <role-env-directory>`, before their own arguments, like `air up`. Each renders its one-shot service into a private plan of its own that names the project's volumes as external, so a project that never started fails instead of creating a volume.
+
+*Implementation note:* the agent's bundle is incremental, so it can't be diffed without the base objects. The broker therefore renders the review (commits, stat and patch, cut at 2 MiB) from the validated quarantine when it holds the commit, and keeps it beside the bundle. `push-review` only reads and escapes it. Protected paths never reach a held proposal: such a commit is refused before it is held.
+
 **`air push-review <issue>`**
 
 It prints the held proposal:
@@ -80,7 +84,7 @@ It prints the held proposal:
 
 Output is bounded to 2 MiB with an explicit truncation notice. Control characters and escape sequences are escaped. The output is agent-authored content and is labelled untrusted.
 
-`--export <dir>` writes the bundle into an operator-chosen host directory for review in a separate clone with `git fetch`. The command never fetches it into the project's own checkout.
+`--export <new-bundle-file>` writes the bundle to a new, operator-chosen absolute path on the host for review in a separate clone with `git fetch`. The command never fetches it into the project's own checkout.
 
 **`air push-approve <issue> <expected-head> <new-head> --confirm-reviewed`**
 

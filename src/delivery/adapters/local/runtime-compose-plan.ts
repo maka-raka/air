@@ -35,6 +35,19 @@ const Entrypoints: Readonly<Record<RuntimeRole, string>> = {
   [RuntimeRole.Queue]: "trusted-broker-queue-cli.js",
 };
 const EntrypointDirectory = "/opt/air/dist/src/delivery/composition";
+
+/** Trusted one-shot services the operator host runs (ADR-0019 §3). */
+export const OneShot = {
+  Review: "push-review",
+  Approval: "push-approval",
+} as const;
+export type OneShot = (typeof OneShot)[keyof typeof OneShot];
+export type OneShotSettings = Readonly<{
+  repositoryId: number;
+  approverPublicKey: string;
+}>;
+const ReviewRoot = "/air/push/review";
+const HeldSubpath = "held";
 const RuntimeUser = 1000;
 const VolumeInit = "volume-init";
 const Agent = "broker-agent";
@@ -233,6 +246,55 @@ export class RuntimeComposePlan {
     );
   }
 
+  /**
+   * One trusted one-shot service on the project's existing volumes, named
+   * external so it can never create one. No network, no secret.
+   */
+  renderOneShot(
+    lock: RuntimeLock,
+    service: OneShot,
+    settings: OneShotSettings,
+  ): string {
+    if (!RuntimeImage.test(lock.release.runtime))
+      throw new Error("Expected immutable runtime image");
+    if (
+      !Number.isSafeInteger(settings.repositoryId) ||
+      settings.repositoryId < 1
+    )
+      throw new Error("Expected verified repository ID");
+    const spec = OneShotSpecs[service](settings);
+    return JSON.stringify(
+      {
+        name: lock.project.name,
+        services: {
+          [service]: {
+            ...Hardened,
+            image: lock.release.runtime,
+            user: `${RuntimeUser}:${RuntimeUser}`,
+            network_mode: "none",
+            entrypoint: ["node", join(EntrypointDirectory, spec.entrypoint)],
+            environment: Object.fromEntries(
+              Object.entries({
+                ...spec.environment,
+                AIR_PUSH_REPOSITORY_ID: String(settings.repositoryId),
+                HOME: ContainedHome,
+              }).map(([name, value]) => [name, escape(value)]),
+            ),
+            volumes: [spec.mount],
+          },
+        },
+        volumes: {
+          [spec.volume.name]: {
+            external: true,
+            name: `${lock.project.name}_${spec.volume.name}`,
+          },
+        },
+      },
+      null,
+      2,
+    );
+  }
+
   private requireHost(host: RuntimeHost): void {
     if (!Number.isSafeInteger(host.repositoryId) || host.repositoryId < 1)
       throw new Error("Expected verified repository ID");
@@ -354,6 +416,46 @@ export class RuntimeComposePlan {
     return RuntimeSecrets[role].filter((name) => vars[name]?.trim());
   }
 }
+
+type OneShotSpec = Readonly<{
+  volume: Volume;
+  entrypoint: string;
+  environment: Vars;
+  mount: Readonly<Record<string, unknown>>;
+}>;
+
+/** push-review reads only the held subpath; push-approval writes only the
+ * approvals volume (ADR-0019 §3). */
+const OneShotSpecs: Readonly<
+  Record<OneShot, (settings: OneShotSettings) => OneShotSpec>
+> = {
+  [OneShot.Review]: () => ({
+    volume: Volume.PushQuarantine,
+    entrypoint: "push-review-cli.js",
+    environment: { AIR_PUSH_REVIEW_ROOT: ReviewRoot },
+    mount: {
+      type: "volume",
+      source: Volume.PushQuarantine.name,
+      target: join(ReviewRoot, HeldSubpath),
+      read_only: ReadOnly,
+      volume: { subpath: HeldSubpath },
+    },
+  }),
+  [OneShot.Approval]: (settings) => ({
+    volume: Volume.PushApprovals,
+    entrypoint: "push-approval-import-cli.js",
+    environment: {
+      AIR_PUSH_APPROVAL_DIR: Volume.PushApprovals.path,
+      AIR_PUSH_APPROVER_PUBLIC_KEY: settings.approverPublicKey,
+    },
+    mount: {
+      type: "volume",
+      source: Volume.PushApprovals.name,
+      target: Volume.PushApprovals.path,
+      read_only: Writable,
+    },
+  }),
+};
 
 /** Each agent sees the push socket and only its own issue's command socket. */
 const AgentSockets: readonly AgentSocketMount[] = [

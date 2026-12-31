@@ -135,6 +135,7 @@ describe("HeldPushProposalStore", () => {
       assert.deepEqual((await readdir(f.held(12))).sort(), [
         "outcome.json",
         "proposal.json",
+        "review.txt",
       ]);
     }));
 

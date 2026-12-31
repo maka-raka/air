@@ -22,7 +22,8 @@ const AccessMask = 0o777;
 
 type SignedApproval = PushApproval &
   Readonly<{ issuedAt: number; expiresAt: number }>;
-type ApprovalEnvelope = Readonly<{ encoded: string; signature: string }>;
+/** A signed approval as it travels from the operator host (ADR-0019 §3). */
+export type ApprovalEnvelope = Readonly<{ encoded: string; signature: string }>;
 
 export type SignedPushApprovalOptions = Readonly<{
   directory: string;
@@ -67,6 +68,14 @@ export class SignedPushApprovalStore implements TrustedPushApprovalPort {
 
   /** Called only by the independently authenticated operator after review. */
   async approve(input: PushRequest, expiresAt: number): Promise<void> {
+    const envelope = this.sign(input, expiresAt);
+    if (!(await this.privateDirectory()))
+      throw new Error("Approval directory is not private");
+    await this.write(this.snapshot(input), envelope);
+  }
+
+  /** Signs without touching the directory: the host side of ADR-0019 §3. */
+  sign(input: PushRequest, expiresAt: number): ApprovalEnvelope {
     if (!this.signer) throw new Error("Only the operator can write approvals");
     const request = this.snapshot(input);
     if (!this.validRequest(request))
@@ -78,14 +87,56 @@ export class SignedPushApprovalStore implements TrustedPushApprovalPort {
     };
     if (!this.validTime(approval, approval.issuedAt))
       throw new Error("Invalid approval lifetime");
+    const encoded = JSON.stringify(approval);
+    return {
+      encoded,
+      signature: this.signer.sign(this.scope(request), encoded),
+    };
+  }
+
+  /**
+   * Stores an envelope signed elsewhere, after the same checks `approved`
+   * makes. Needs only the public key; anything else is refused.
+   */
+  async import(envelope: ApprovalEnvelope): Promise<PushRequest> {
+    const approval = this.decode(envelope.encoded);
+    if (!approval) throw new Error("Invalid approval");
+    const request = {
+      repositoryId: approval.repositoryId,
+      issue: approval.issue,
+      ref: approval.ref,
+      expectedHead: approval.expectedHead,
+      newHead: approval.approvedCommit,
+    };
+    if (!this.validRequest(request)) throw new Error("Invalid approval");
+    if (!this.validTime(approval, this.now()))
+      throw new Error("Approval expired or not yet valid");
+    if (
+      !this.verifier.verify(
+        this.scope(request),
+        envelope.encoded,
+        envelope.signature,
+      )
+    )
+      throw new Error("Approval signature invalid");
     if (!(await this.privateDirectory()))
       throw new Error("Approval directory is not private");
-    const encoded = JSON.stringify(approval);
-    const signature = this.signer.sign(this.scope(request), encoded);
+    await this.write(request, envelope);
+    return request;
+  }
+
+  private async write(
+    request: PushRequest,
+    envelope: ApprovalEnvelope,
+  ): Promise<void> {
     const file = this.file(request);
     const temporary = join(this.directory, `.${randomUUID()}.tmp`);
+    const record = {
+      encoded: envelope.encoded,
+      signature: envelope.signature,
+    };
     try {
-      await writeFile(temporary, JSON.stringify({ encoded, signature }), {
+      await writeFile(temporary, JSON.stringify(record), {
         flag: "wx",
         mode: PrivateFileMode,
       });

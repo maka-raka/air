@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { test } from "node:test";
-import { runInOwnGroup } from "./own-group-command.js";
+import { runBytesInOwnGroup, runInOwnGroup } from "./own-group-command.js";
 
 const Options = { env: { PATH: "/usr/bin:/bin" }, maxBytes: 1024 } as const;
 
@@ -60,4 +60,15 @@ test("rejects output beyond the limit", async () => {
 
   // Assert
   await assert.rejects(result, /Output too large/);
+});
+
+test("passes input to the command and keeps its exact output bytes", async () => {
+  // Arrange
+  const input = Buffer.from([0, 1, 2, 255]);
+
+  // Act
+  const output = await runBytesInOwnGroup("cat", [], { ...Options, input });
+
+  // Assert
+  assert.deepEqual(output, input);
 });
