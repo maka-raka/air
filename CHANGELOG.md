@@ -2,6 +2,36 @@
 
 Changes that affect projects using AIR. Versions follow semver; before 1.0 a minor version may break.
 
+## 0.5.0-rc.9 (2026-12-31)
+
+Release candidate in which the managed runtime keeps the agent's exact commit for review and lets the operator approve it from the host ([ADR-0019](docs/architecture/adr/0019-contained-push-approval-and-pr-provisioning.md), #251). It is published as a GitHub pre-release; a maintainer then publishes its Docker images with the manual **Docker distribution** workflow. The push broker does not open the pull request yet; open it with the trusted PR provisioner as before.
+
+### Breaking
+
+- **Push approvals have their own key.** The push broker no longer accepts push approvals signed with the operator key, which the long-running poller holds. Before the next `air up`, each managed role directory needs:
+  - a private `push-approver.env` (mode `0600`) holding only `AIR_PUSH_APPROVER_SIGNING_KEY`;
+  - `AIR_PUSH_APPROVER_PUBLIC_KEY` in `push.env`.
+
+  Generate the pair with `npx --no air keygen push-approver`; `air onboard --prepare` generates it for a new directory. The check refuses a missing or mismatched approver file, the private key in any role file, and an approver public key equal to the operator or agent key. The non-contained `push-approval-cli` now reads `AIR_PUSH_APPROVER_SIGNING_KEY` and `AIR_PUSH_APPROVER_PUBLIC_KEY` (#274).
+
+### Added
+
+- **The push broker holds a validated commit until it is approved.** `air push` without an approval no longer loses the agent's exact commit. The broker validates it fully against the remote, without a write credential, and keeps the bundle with a rendered review in its quarantine volume:
+  - one held commit per issue, and a new push replaces it;
+  - at most 8 in total;
+  - each held for 24 hours.
+
+  `air push` then exits 3 and the agent blocks the build naming both SHAs. Every few seconds the broker publishes a held commit whose exact tuple has a valid approval, after repeating every check. A commit that changes a protected path is still refused, never held (#276).
+- **`air push-review` and `air push-approve`.** From the operator host, with the same first three arguments as `air up`:
+  - `air push-review` prints the held tuple and the commits, stat and patch, labelled untrusted with control characters escaped. `--export` writes the bundle to a new file for a separate clone.
+  - `air push-approve` approves exactly the held tuple. It checks the operator, issue and remote head on GitHub, signs on the host and hands the record to a one-shot container, then reports the broker's outcome.
+
+  Both commands run one-shot containers from the verified runtime image, with no network and no secret, on the project's existing volumes (#277).
+
+### Changed
+
+- The `air-delivery` skill's build step: with a push broker, run `air push` and, when it exits 3, block naming both SHAs instead of waiting for an approval first. Run `npx --no air templates --check` to see whether your installed skill is behind.
+
 ## 0.5.0-rc.8 (2026-12-30)
 
 Release candidate that lets `air-check` run on projects that pin AIR as the install guide says, so the lite gate can pass in the managed pilot (#195). It is published as a GitHub pre-release; a maintainer then publishes its Docker images with the manual **Docker distribution** workflow. Exact-commit approval in the managed runtime is still a manual operator step (#251).
