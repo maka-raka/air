@@ -275,6 +275,19 @@ export class RuntimeRoleEnvironments {
       throw new Error("Role files must be owned by the operator");
   }
 
+  /**
+   * The approver's private key, for `air push-approve` on this host only
+   * (ADR-0019 §2). Call after `snapshot` has checked it against the push role.
+   */
+  async approverSigningKey(directory: string): Promise<string> {
+    const root = absolute(directory);
+    const env = await this.readPrivate(
+      join(root, PushApproverFile),
+      PushApprover,
+    );
+    return value(env, ApproverSigningKey);
+  }
+
   /** The approver key is checked against the push role, never returned. */
   private async requireApprover(root: string, push: Vars): Promise<void> {
     const env = await this.readPrivate(

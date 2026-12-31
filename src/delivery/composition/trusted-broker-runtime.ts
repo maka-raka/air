@@ -33,6 +33,7 @@ import {
 } from "../adapters/local/trusted-push-broker.js";
 import { PushDecisionReason } from "../adapters/github/push-authorization-policy.js";
 import { TrustedPushValidationPipeline } from "../adapters/local/trusted-push-validation-pipeline.js";
+import { QuarantinedReviewRenderer } from "../adapters/local/quarantined-review-renderer.js";
 import { Ed25519RecordVerifier } from "../adapters/signature/record-signature.js";
 
 export type TrustedBrokerRuntimeOptions = Readonly<{
@@ -168,6 +169,7 @@ export class TrustedBrokerRuntime implements BundleSubmissionPort {
           return publisher.publish(path, proposal);
         },
       },
+      new QuarantinedReviewRenderer(),
     );
   }
 
@@ -185,7 +187,11 @@ export class TrustedBrokerRuntime implements BundleSubmissionPort {
       if (!(await this.integrityAllowed())) return SubmissionOutcome.Denied;
       const decision = await this.broker.hold(this.request(input));
       if (!decision.allowed) return this.submission(decision);
-      const held = await this.held.hold(input.bundlePath, input.proposal);
+      const held = await this.held.hold(
+        input.bundlePath,
+        input.proposal,
+        decision.review,
+      );
       if (held === HoldResult.Full) return SubmissionOutcome.Full;
       return SubmissionOutcome.Held;
     });

@@ -395,8 +395,27 @@ fully and, without an approval, holds it in the quarantine volume
 `202`; `air push` exits 3 and the agent blocks the build naming both SHAs
 (ADR-0019 §1). Every few seconds the broker publishes a held commit whose
 exact tuple has a valid approval, after repeating every check, and records
-the outcome beside it. The managed pilot has no host command yet to review
-or approve a held commit, nor does it open the pull request (#251).
+the outcome beside it.
+
+Review and approve a held commit from the operator host, with the same
+first three arguments as `air up`:
+
+```sh
+air push-review <manifest-file> <approved-commit-sha> <role-env-directory> <issue>
+air push-review <manifest-file> <approved-commit-sha> <role-env-directory> <issue> --export /absolute/new/held.bundle
+air push-approve <manifest-file> <approved-commit-sha> <role-env-directory> <issue> <expected-head> <reviewed-new-head> --confirm-reviewed
+```
+
+`push-review` prints the tuple and the broker's rendering of the commits,
+stat and patch. All of it is agent-authored: control characters are shown
+escaped. `--export` writes the bundle to a new file; fetch it only into a
+separate clone, never the project's checkout. `push-approve` refuses a tuple
+other than the one held, checks the operator, issue and remote head on
+GitHub with the poller's operator token, signs with `push-approver.env` on
+this host and hands the signed record to a one-shot container with no
+network or secret. It then waits for the broker's outcome. Both run one-shot
+containers from the verified runtime image (ADR-0019 §3). The managed pilot
+does not open the pull request yet (#251).
 
 Startup refuses any retained container of this repository, including the
 stopped agents of earlier issues. Inspect and keep what you need as

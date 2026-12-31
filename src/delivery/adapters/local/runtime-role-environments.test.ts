@@ -297,6 +297,7 @@ test("requires a private push approver key that matches the push role", async ()
     await assert.rejects(read(), /private push-approver.env/);
     await chmod(file, 0o600);
     assert.equal((await read()).repositoryId, 42);
+    assert.equal(await policy.approverSigningKey(secrets), approver.privateKey);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

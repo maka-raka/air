@@ -41,11 +41,23 @@ export type HeldProposal = Readonly<{
   heldAt: number;
 }>;
 
+/** One issue's entry as `air push-review` shows it, held or settled. */
+export type HeldEntry = HeldProposal &
+  Readonly<{
+    held: boolean;
+    outcome: HeldOutcome;
+    settledAt: number;
+    reviewPath: string;
+  }>;
+
+const Outcomes: ReadonlySet<string> = new Set(Object.values(HeldOutcome));
+
 const HeldDirectory = "held";
 const StagingPrefix = ".staging-";
 const ProposalFile = "proposal.json";
 const OutcomeFile = "outcome.json";
 const BundleFile = "proposal.bundle";
+const ReviewFile = "review.txt";
 const TemporarySuffix = ".tmp";
 const IssueName = /^[1-9][0-9]*$/;
 const Sha = /^[a-f0-9]{40}$/;
@@ -90,7 +102,11 @@ export class HeldPushProposalStore {
   }
 
   /** Replaces this issue's held proposal; refuses a new issue when full. */
-  async hold(bundlePath: string, proposal: PushRequest): Promise<HoldResult> {
+  async hold(
+    bundlePath: string,
+    proposal: PushRequest,
+    review = "",
+  ): Promise<HoldResult> {
     await this.prepare();
     const held = await this.pending();
     const others = held.filter(
@@ -102,6 +118,10 @@ export class HeldPushProposalStore {
       const bundle = join(staging, BundleFile);
       await copyFile(bundlePath, bundle, constants.COPYFILE_EXCL);
       await chmod(bundle, PrivateFile);
+      await writeFile(join(staging, ReviewFile), review, {
+        flag: "wx",
+        mode: PrivateFile,
+      });
       const heldAt = this.now();
       await this.writeRecord(join(staging, ProposalFile), {
         ...this.tuple(proposal),
@@ -129,6 +149,28 @@ export class HeldPushProposalStore {
       if (item) held.push(item);
     }
     return held.sort((a, b) => a.heldAt - b.heldAt);
+  }
+
+  /** The issue's entry with its latest outcome, or null if it has none. */
+  async entry(issue: number): Promise<HeldEntry | null> {
+    if (!Number.isSafeInteger(issue) || issue <= 0) return null;
+    const directory = join(this.root, String(issue));
+    try {
+      await this.requirePrivateDirectory(this.root);
+      const proposal = await this.proposal(directory, issue);
+      if (!proposal) return null;
+      const record = await this.readRecord(join(directory, OutcomeFile));
+      const outcome = this.parseOutcome(record, proposal.proposal);
+      if (!outcome) return null;
+      return {
+        ...proposal,
+        ...outcome,
+        held: await this.bundled(proposal.bundlePath),
+        reviewPath: join(directory, ReviewFile),
+      };
+    } catch {
+      return null;
+    }
   }
 
   expired(item: HeldProposal): boolean {
@@ -171,17 +213,47 @@ export class HeldPushProposalStore {
   }
 
   private async read(name: string): Promise<HeldProposal | null> {
-    const directory = join(this.root, name);
     try {
-      await this.requirePrivateDirectory(directory);
-      const bundlePath = join(directory, BundleFile);
-      const bundle = await lstat(bundlePath);
-      if (!bundle.isFile() || bundle.nlink !== 1) return null;
-      const record = await this.readRecord(join(directory, ProposalFile));
-      return this.parse(record, Number(name), bundlePath);
+      const item = await this.proposal(join(this.root, name), Number(name));
+      if (!item || !(await this.bundled(item.bundlePath))) return null;
+      return item;
     } catch {
       return null;
     }
+  }
+
+  private async proposal(
+    directory: string,
+    issue: number,
+  ): Promise<HeldProposal | null> {
+    await this.requirePrivateDirectory(directory);
+    const record = await this.readRecord(join(directory, ProposalFile));
+    return this.parse(record, issue, join(directory, BundleFile));
+  }
+
+  private async bundled(path: string): Promise<boolean> {
+    try {
+      const bundle = await lstat(path);
+      return bundle.isFile() && bundle.nlink === 1;
+    } catch (error) {
+      if (code(error) === Missing) return false;
+      throw error;
+    }
+  }
+
+  private parseOutcome(
+    value: unknown,
+    proposal: PushRequest,
+  ): Readonly<{ outcome: HeldOutcome; settledAt: number }> | null {
+    if (!value || typeof value !== "object") return null;
+    const fields = value as Record<string, unknown>;
+    if (typeof fields.outcome !== "string" || !Outcomes.has(fields.outcome))
+      return null;
+    if (typeof fields.at !== "number" || !Number.isSafeInteger(fields.at))
+      return null;
+    if (fields.newHead !== proposal.newHead) return null;
+    if (fields.expectedHead !== proposal.expectedHead) return null;
+    return { outcome: fields.outcome as HeldOutcome, settledAt: fields.at };
   }
 
   private parse(

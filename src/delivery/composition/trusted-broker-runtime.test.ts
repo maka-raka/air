@@ -422,8 +422,13 @@ describe("TrustedBrokerRuntime held proposals", () => {
         "outcome.json",
         "proposal.bundle",
         "proposal.json",
+        "review.txt",
       ]);
       assert.equal((await f.outcome()).outcome, HeldOutcome.Held);
+      const review = await readFile(join(f.held(), "review.txt"), "utf8");
+      assert.match(review, new RegExp(`^commit ${f.head}$`, "m"));
+      assert.match(review, /^== Stat ==\n src\/safe.ts \| 1 \+$/m);
+      assert.match(review, /^\+change$/m);
     }));
 
   it("publishes the held commit once it is approved", async () =>
@@ -446,6 +451,7 @@ describe("TrustedBrokerRuntime held proposals", () => {
       assert.deepEqual((await readdir(f.held())).sort(), [
         "outcome.json",
         "proposal.json",
+        "review.txt",
       ]);
     }));
 

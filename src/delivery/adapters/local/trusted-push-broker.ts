@@ -8,6 +8,7 @@ import type {
   QuarantineSessionFactory,
 } from "./git-quarantine-session-factory.js";
 import type { QuarantinedPushPublicationPort } from "./quarantined-git-publisher.js";
+import type { QuarantineReviewPort } from "./quarantined-review-renderer.js";
 import {
   TrustedPushValidationPipeline,
   type TrustedValidationDecision,
@@ -26,6 +27,11 @@ export type BrokerFailure = (typeof BrokerFailure)[keyof typeof BrokerFailure];
 export type BrokerDecision =
   | TrustedValidationDecision
   | Readonly<{ allowed: false; reason: BrokerFailure }>;
+
+/** A held proposal's validation, with what the operator reviews. */
+export type HoldDecision =
+  | Readonly<{ allowed: true; review: string }>
+  | Exclude<BrokerDecision, Readonly<{ allowed: true }>>;
 
 export type TrustedPushRequest = Readonly<{
   bundlePath: string;
@@ -62,6 +68,7 @@ export class TrustedPushBroker {
     private readonly sessions: QuarantineSessionFactory,
     private readonly validation = new TrustedPushValidationPipeline(),
     private readonly publisher?: QuarantinedPushPublicationPort,
+    private readonly reviewer?: QuarantineReviewPort,
   ) {}
 
   async publish(request: TrustedPushRequest): Promise<BrokerDecision> {
@@ -76,9 +83,27 @@ export class TrustedPushBroker {
     return this.run(request, this.approved, async () => ({ allowed: true }));
   }
 
-  /** Validates a proposal that has no approval yet. Never publishes. */
-  async hold(request: TrustedPushRequest): Promise<BrokerDecision> {
-    return this.run(request, this.candidate, async () => ({ allowed: true }));
+  /**
+   * Validates a proposal that has no approval yet and renders its review
+   * from the same quarantine. Never publishes.
+   */
+  async hold(request: TrustedPushRequest): Promise<HoldDecision> {
+    let review = "";
+    const decision = await this.run(
+      request,
+      this.candidate,
+      async (session, proposal) => {
+        review =
+          (await this.reviewer?.render(
+            session.repository,
+            proposal.expectedHead,
+            proposal.newHead,
+          )) ?? "";
+        return { allowed: true };
+      },
+    );
+    if (!decision.allowed) return decision;
+    return { allowed: true, review };
   }
 
   private readonly approved: EvidenceLoader = (proposal) =>
